@@ -1,0 +1,11 @@
+{
+    "name": "jetrix-test-server",
+    "private": true,
+    "type": "module",
+    "engines": {
+        "node": ">=22.13.0"
+    },
+    "dependencies": {
+        "ws": "8.18.3"
+    }
+}

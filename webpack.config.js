@@ -81,6 +81,10 @@ module.exports = {
                     from: absolutePath('src/assets/audio'),
                     to: absolutePath('dist/assets/audio'),
                 },
+                {
+                    from: absolutePath('src/assets/fonts/Jura-OFL.txt'),
+                    to: absolutePath('dist/assets/fonts/Jura-OFL.txt'),
+                },
             ],
         }),
     ],
@@ -127,7 +131,7 @@ module.exports = {
             //   loader: 'file-loader?name=/assets/audio/[name].[ext]',
             // },
             {
-                test: /\.(ttf|woff|woff2|eot|otf)$/,
+                test: /\.(ttf|woff|woff2|eot|otf)$/i,
                 use: ['file-loader'],
             },
         ],

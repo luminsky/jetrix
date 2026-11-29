@@ -2,6 +2,7 @@ import { masterVolume } from '../main';
 
 export class Sounds {
     units: Map<string, HTMLAudioElement> = new Map();
+    onPlay?: (name: string) => void;
 
     constructor() {}
 
@@ -14,8 +15,10 @@ export class Sounds {
 
     play(name: string) {
         const sound = this.units.get(name);
+        if (!sound) return;
+        this.onPlay?.(name);
 
         sound.currentTime = 0;
-        sound.play();
+        void sound.play().catch(() => {});
     }
 }
