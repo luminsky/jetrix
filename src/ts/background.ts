@@ -93,7 +93,7 @@ export class Background {
         this.offsetX += (targetX - this.offsetX) * 0.065;
         this.offsetY += (targetY - this.offsetY) * 0.065;
         for (const star of this.stars) star.x = wrap(star.x - star.speed * 1.24, width);
-        if (effects.dust) {
+        if (effects.space) {
             for (const speck of this.dust) speck.x = wrap(speck.x - speck.speed * 1.24, width);
         }
         this.scenery.update();
@@ -103,7 +103,7 @@ export class Background {
         ctx.globalAlpha = alpha;
         ctx.fillStyle = this.gradients[palette];
         ctx.fillRect(0, 0, width, height);
-        if (!effects.dust) return;
+        if (!effects.space) return;
         for (const [x, y, w, h] of cloudBands) {
             ctx.save();
             ctx.translate(width * x + this.parallaxX * 0.19, height * y + this.parallaxY * 0.19);
@@ -125,7 +125,7 @@ export class Background {
         if (effects.palette && blend > 0) this.paintPalette(next, blend);
 
         this.scenery.render(this.parallaxX, this.parallaxY, this.age);
-        if (effects.dust) this.drawParticles(this.dust, '#b7aedb', 0.32);
+        if (effects.space) this.drawParticles(this.dust, '#b7aedb', 0.32);
         this.drawParticles(this.stars, '#b172ef', 0.84);
         ctx.globalAlpha = 1;
     }

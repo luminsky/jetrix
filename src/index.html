@@ -15,6 +15,7 @@
             <canvas id="game-canvas" height="720" width="1280" tabindex="0" aria-label="Jetrix game">
                 Unfortunately, your browser is not supported.
             </canvas>
+            <canvas id="crt-display" aria-hidden="true" hidden></canvas>
 
             <div class="hud hud-mission">
                 <div>Wave <strong id="wave">1</strong></div>
@@ -102,8 +103,13 @@
                             </div>
                         </div>
 
-                        <section id="settings" aria-label="Visual effects" hidden>
+                        <section id="settings" aria-label="Settings" hidden>
                             <div id="effect-options"></div>
+                            <fieldset class="settings-group audio-options">
+                                <legend>Audio</legend>
+                                <label><input id="mute-audio" type="checkbox"> Mute sound</label>
+                                <label class="effect-range">Volume <input id="audio-volume" type="range" min="0" max="100" value="30"></label>
+                            </fieldset>
                         </section>
                         <section id="workshop" aria-label="Upgrades" hidden>
                             <div class="shop-overview">

@@ -1,5 +1,4 @@
 import { ctx, collideWithCrew, glow, height, player, width } from '../main';
-import { effects } from './preferences';
 import { drawSprite } from './sprites';
 
 const lootThresholds = { standard: [0.61, 0.95], cruiser: [0.36, 0.75, 0.94], boss: [0.13, 0.39, 0.70, 0.91] };
@@ -84,7 +83,7 @@ export class Nodes {
             const y = this.orbY(pickup);
             if (collideWithCrew(pickup.x - 9, y - 9, 18, 18)) {
                 collected++;
-                if (effects.pickup) this.arrivals.push({ x: pickup.x, y, age: 0, phase: pickup.phase });
+                this.arrivals.push({ x: pickup.x, y, age: 0, phase: pickup.phase });
                 return false;
             }
             return pickup.x > -16 && pickup.age < 540;
@@ -122,25 +121,23 @@ export class Nodes {
                 ctx.fillRect(px, py, i % 2 ? 1 : 2, i % 2 ? 1 : 2);
             }
         }
-        if (effects.pickup) {
-            for (const arrival of this.arrivals) {
-                const t = arrival.age / 23;
-                const pull = 1 - (1 - t) ** 3;
-                const x = arrival.x + (player.x + player.width * 0.52 - arrival.x) * pull;
-                const y = arrival.y + (player.y + player.height / 2 - arrival.y) * pull;
-                ctx.globalAlpha = 1 - t;
-                ctx.strokeStyle = '#81eaff';
-                ctx.lineWidth = 1.5;
-                ctx.beginPath();
-                ctx.arc(x, y, 7 + t * 26, 0, Math.PI * 2);
-                ctx.stroke();
-                glow('#d7fbff', '#3acaff00', x, y, 25 - t * 13);
-                ctx.fillStyle = '#bdfaff';
-                for (let i = 0; i < 5; i++) {
-                    const angle = arrival.phase + i * Math.PI * 2 / 5;
-                    const radius = 5 + t * 36;
-                    ctx.fillRect(Math.round(x + Math.cos(angle) * radius), Math.round(y + Math.sin(angle) * radius), 2, 2);
-                }
+        for (const arrival of this.arrivals) {
+            const t = arrival.age / 23;
+            const pull = 1 - (1 - t) ** 3;
+            const x = arrival.x + (player.x + player.width * 0.52 - arrival.x) * pull;
+            const y = arrival.y + (player.y + player.height / 2 - arrival.y) * pull;
+            ctx.globalAlpha = 1 - t;
+            ctx.strokeStyle = '#81eaff';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(x, y, 7 + t * 26, 0, Math.PI * 2);
+            ctx.stroke();
+            glow('#d7fbff', '#3acaff00', x, y, 25 - t * 13);
+            ctx.fillStyle = '#bdfaff';
+            for (let i = 0; i < 5; i++) {
+                const angle = arrival.phase + i * Math.PI * 2 / 5;
+                const radius = 5 + t * 36;
+                ctx.fillRect(Math.round(x + Math.cos(angle) * radius), Math.round(y + Math.sin(angle) * radius), 2, 2);
             }
         }
         ctx.restore();

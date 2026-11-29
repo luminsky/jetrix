@@ -4,6 +4,8 @@ export class Grid {
     private canvas: HTMLCanvasElement;
     private ctx: CanvasRenderingContext2D;
     private activePattern?: string;
+    private scale = 1;
+    opacity = 1;
     patterns: Map<string, CanvasPattern> = new Map();
 
     constructor() {
@@ -36,12 +38,22 @@ export class Grid {
     set(name: string) {
         this.activePattern = name;
         this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-        this.ctx.fillStyle = this.patterns.get(name);
+        const pattern = this.patterns.get(name);
+        pattern.setTransform(new DOMMatrix().scaleSelf(this.scale));
+        this.ctx.fillStyle = pattern;
         this.ctx.fillRect(0, 0, width, height);
     }
 
+    setScale(scale: number) {
+        this.scale = scale;
+        if (this.activePattern) this.set(this.activePattern);
+    }
+
     render() {
+        ctx.save();
+        ctx.globalAlpha *= this.opacity;
         ctx.drawImage(this.canvas, 0, 0);
+        ctx.restore();
     }
 }
 

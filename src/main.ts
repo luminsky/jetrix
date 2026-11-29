@@ -2,6 +2,7 @@ import './style.scss';
 import { Explosions } from './ts/explosions';
 import { Grid, Vignette } from './ts/foreground';
 import { Background } from './ts/background';
+import { CrtDisplay } from './ts/crt';
 import { effectIds, effects, readPreference, setEffect, visualEffects, writePreference } from './ts/preferences';
 import { Bullets } from './ts/bullets';
 import { EnemyFire } from './ts/enemy-fire';
@@ -27,7 +28,6 @@ ctx.imageSmoothingEnabled = false;
 
 export let mouseX = 300;
 export let mouseY = fit(height / 2);
-export const masterVolume = 0.3;
 
 export function fit(n: number) {
     return Math.trunc(n / 10) * 10;
@@ -54,6 +54,7 @@ export const bullets = new Bullets();
 const bg = new Background();
 const grid = new Grid();
 const vignette = new Vignette();
+const crtDisplay = new CrtDisplay(document.querySelector<HTMLCanvasElement>('#crt-display'), render);
 const leaderboard = new Leaderboard();
 const displayStatus = document.getElementById('display-status');
 const fullscreenButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('button[data-fullscreen]'));
@@ -63,6 +64,67 @@ const panel = document.getElementById('panel');
 const flightMenu = document.getElementById('flight-menu');
 const panelShell = document.getElementById('panel-shell');
 const panelContent = document.getElementById('panel-content');
+const reducedMenuMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+const menuExits = new WeakMap<HTMLElement, Animation>();
+let panelTransition: Animation | undefined;
+let panelResize: Animation | undefined;
+
+function panelSize() {
+    const style = getComputedStyle(panel);
+    return { width: style.width, height: style.height };
+}
+
+function animatePanelResize(previousSize: ReturnType<typeof panelSize>) {
+    const nextSize = panelSize();
+    if (previousSize.width === nextSize.width && previousSize.height === nextSize.height) return;
+    panelResize = panel.animate([previousSize, nextSize], {
+        duration: 240,
+        easing: 'cubic-bezier(0.2, 0.7, 0.25, 1)',
+    });
+}
+
+function hideMenu(menu: HTMLElement) {
+    if (menu.hidden || menuExits.has(menu)) return;
+    if (reducedMenuMotion.matches) {
+        menu.hidden = true;
+        return;
+    }
+    menu.inert = true;
+    const exit = menu.animate([
+        { opacity: getComputedStyle(menu).opacity },
+        { opacity: 0 },
+    ], { duration: 150, easing: 'ease-in', fill: 'forwards' });
+    menuExits.set(menu, exit);
+    exit.onfinish = () => {
+        menu.hidden = true;
+        menu.inert = false;
+        menuExits.delete(menu);
+        exit.cancel();
+    };
+}
+
+function showMenu(menu: HTMLElement) {
+    const exit = menuExits.get(menu);
+    if (exit) {
+        exit.cancel();
+        menuExits.delete(menu);
+    }
+    menu.inert = false;
+    menu.hidden = false;
+}
+
+function centerPanel() {
+    panel.style.removeProperty('--menu-x');
+    panel.style.removeProperty('--menu-y');
+}
+
+gameContainer.addEventListener('pointermove', event => {
+    if (event.pointerType !== 'mouse' || panelShell.hidden || panelShell.inert || reducedMenuMotion.matches) return;
+    const rect = panelShell.getBoundingClientRect();
+    panel.style.setProperty('--menu-x', ((event.clientX - rect.left) / rect.width - 0.5) * 14 + 'px');
+    panel.style.setProperty('--menu-y', ((event.clientY - rect.top) / rect.height - 0.5) * 10 + 'px');
+});
+gameContainer.addEventListener('pointerleave', centerPanel);
 const startView = document.getElementById('start-view');
 const pauseView = document.getElementById('pause-view');
 const awayPause = document.getElementById('away-pause');
@@ -125,6 +187,26 @@ const coop = new CoopClient<ReturnType<typeof captureWorld>>(onRoomEvent);
 const workshop = document.getElementById('workshop');
 const settings = document.getElementById('settings');
 const effectOptions = document.getElementById('effect-options');
+const muteAudio = document.querySelector<HTMLInputElement>('#mute-audio');
+const audioVolume = document.querySelector<HTMLInputElement>('#audio-volume');
+muteAudio.checked = readPreference('audio.muted') === 'on';
+const savedVolume = readPreference('audio.volume');
+if (savedVolume && Number.isFinite(Number(savedVolume))) audioVolume.value = savedVolume;
+
+function syncAudio() {
+    sounds.configure(muteAudio.checked, audioVolume.valueAsNumber / 100);
+    audioVolume.setAttribute('aria-valuetext', audioVolume.value + '%');
+}
+
+syncAudio();
+muteAudio.addEventListener('change', () => {
+    syncAudio();
+    writePreference('audio.muted', muteAudio.checked ? 'on' : 'off');
+});
+audioVolume.addEventListener('input', () => {
+    syncAudio();
+    writePreference('audio.volume', audioVolume.value);
+});
 const crt = document.getElementById('crt');
 const nodeBalance = document.getElementById('node-balance');
 const shopBalance = document.getElementById('shop-balance');
@@ -197,6 +279,8 @@ let hull = maxHull;
 let lastFrame = 0;
 let lag = 0;
 let nextShotAt = 0;
+let spaceHeld = false;
+let firingPointer: number | undefined;
 let wave = 1;
 let spawned = 0;
 let collisionCooldown = 0;
@@ -427,7 +511,7 @@ function onRoomEvent(event: RoomEvent<ReturnType<typeof captureWorld>>) {
 }
 
 function finishDisconnect(message: string) {
-    flightMenu.hidden = true;
+    hideMenu(flightMenu);
     awayPause.hidden = true;
     pauseButton.hidden = true;
     waveNotice.hidden = true;
@@ -571,11 +655,13 @@ function resize() {
 
 function update() {
     if (inMatch && (!peerConnected || reconnecting)) return;
-    if (inMatch && role === 'guest') {
+    const guest = inMatch && role === 'guest';
+    if (!guest) player.update();
+    if ((spaceHeld || firingPointer !== undefined) && (guest ? guestGun : player.gun) === 'plasma') shoot();
+    if (guest) {
         if (!hostPaused && ++networkTick % 3 === 0) sendPilotInput();
         return;
     }
-    player.update();
     if (inMatch && role === 'host') {
         wingmate.update(remoteInput.x * width, remoteInput.y * height);
         wingmate.gun = remoteInput.gun;
@@ -592,7 +678,7 @@ function update() {
     const boost = upgradePickups.update();
     if (boost) player.upgrades.activate(boost);
     if (collected || boost) sounds.play('node');
-    if (collected && effects.pickup) {
+    if (collected) {
         nodePulse?.cancel();
         nodePulse = nodeMeter.animate([
             { transform: 'scale(1)', color: '#ddd5f1' },
@@ -659,8 +745,9 @@ function render() {
     bullets.render();
     enemyFire.render();
     explosions.render();
-    if (effects.crt) grid.render();
+    if (effects.grid) grid.render();
     vignette.render();
+    crtDisplay.render(gameCanvas, effects.crt);
 }
 
 function frame(now: number) {
@@ -694,7 +781,7 @@ function frame(now: number) {
 function showPanel(nextState: 'paused' | 'finished', view: PanelView = 'pause') {
     state = nextState;
     if (nextState === 'paused') sendHostPause(true);
-    flightMenu.hidden = true;
+    hideMenu(flightMenu);
     awayPause.hidden = true;
     gameCanvas.classList.remove('playing');
     pauseButton.hidden = true;
@@ -709,17 +796,31 @@ function showPanel(nextState: 'paused' | 'finished', view: PanelView = 'pause') 
 }
 
 function play() {
+    spaceHeld = false;
+    firingPointer = undefined;
     state = 'playing';
     sendHostPause(false);
-    flightMenu.hidden = true;
+    hideMenu(flightMenu);
     awayPause.hidden = true;
-    panelShell.hidden = true;
+    hideMenu(panelShell);
+    centerPanel();
     lag = 0;
     lastFrame = performance.now();
     pauseButton.hidden = false;
     gameCanvas.classList.add('playing');
     waveNotice.hidden = noticeTime <= 0 || (inMatch && role === 'guest');
     gameCanvas.focus();
+}
+
+function updateRankingPanel(update: () => void) {
+    if (records.hidden || panelShell.hidden || panelShell.inert || reducedMenuMotion.matches) {
+        update();
+        return;
+    }
+    const previousSize = panelSize();
+    panelResize?.cancel();
+    update();
+    animatePanelResize(previousSize);
 }
 
 function renderRecords() {
@@ -738,23 +839,31 @@ function renderRecords() {
     rankingStatus.hidden = false;
     void leaderboard.fetchGlobal(ranking).then(results => {
         if (request !== rankingRequest) return;
-        rankingStatus.hidden = true;
-        leaderboard.render(list, empty, results);
+        updateRankingPanel(() => {
+            rankingStatus.hidden = true;
+            leaderboard.render(list, empty, results);
+        });
     }, () => {
         if (request !== rankingRequest) return;
-        rankingStatus.textContent = 'Global ranking is unavailable. Local records still work offline.';
+        updateRankingPanel(() => {
+            rankingStatus.textContent = 'Global ranking is unavailable. Local records still work offline.';
+        });
     });
 }
 
 for (const button of rankingButtons) button.addEventListener('click', () => {
     ranking = button.dataset.ranking as typeof ranking;
-    renderRecords();
+    updateRankingPanel(renderRecords);
 });
 
 function aim(event: PointerEvent) {
     const rect = gameCanvas.getBoundingClientRect();
-    mouseX = (event.clientX - rect.left) * width / rect.width;
-    mouseY = (event.clientY - rect.top) * height / rect.height;
+    const point = crtDisplay.scenePoint(
+        (event.clientX - rect.left) / rect.width,
+        (event.clientY - rect.top) / rect.height
+    );
+    mouseX = point.x * width;
+    mouseY = point.y * height;
 }
 
 function shotCooldown(gun: Weapon) {
@@ -900,8 +1009,19 @@ for (const { upgrade, button } of upgradeControls) {
 }
 
 function setPanelView(view: PanelView) {
+    const switchingView = !panelShell.hidden && !panelShell.inert && panelView !== view &&
+        !reducedMenuMotion.matches;
+    const previousSize = switchingView ? panelSize() : undefined;
+    if (switchingView || panelShell.hidden || panelShell.inert) panelResize?.cancel();
     panelView = view;
-    panelShell.hidden = false;
+    showMenu(panelShell);
+    if (switchingView) {
+        panelTransition?.cancel();
+        panelTransition = panelContent.animate([
+            { opacity: 0.35, transform: 'translateY(5px)' },
+            { opacity: 1, transform: 'translateY(0)' },
+        ], { duration: 190, easing: 'ease-out' });
+    }
     panel.dataset.view = view;
     title.textContent = view === 'start' ? state === 'finished' ? 'Run complete' : 'Jetrix' : panelTitles[view];
     startView.hidden = view !== 'start';
@@ -936,6 +1056,7 @@ function setPanelView(view: PanelView) {
     } else {
         (coopDetails.hidden || coopName.disabled ? closeButton : coopName).focus();
     }
+    if (previousSize) animatePanelResize(previousSize);
 }
 
 function closePanel() {
@@ -962,7 +1083,7 @@ function openFlightMenu(event: MouseEvent) {
     gameCanvas.classList.remove('playing');
     pauseButton.hidden = true;
     waveNotice.hidden = true;
-    flightMenu.hidden = false;
+    showMenu(flightMenu);
     refreshWeaponControls();
     flightMenu.querySelector<HTMLButtonElement>('[data-view=upgrade]').hidden = inMatch && role === 'guest';
 
@@ -994,12 +1115,15 @@ function releaseFlightMenu(event: MouseEvent) {
 }
 
 function pauseOnExit() {
+    spaceHeld = false;
+    firingPointer = undefined;
     if (state !== 'playing' && state !== 'quick') return;
     if (inMatch && state === 'playing') return;
     state = 'away';
     sendHostPause(true);
-    flightMenu.hidden = true;
-    panelShell.hidden = true;
+    hideMenu(flightMenu);
+    hideMenu(panelShell);
+    centerPanel();
     pauseButton.hidden = true;
     waveNotice.hidden = true;
     awayPause.hidden = false;
@@ -1039,6 +1163,13 @@ for (const button of fullscreenButtons) {
 }
 document.addEventListener('fullscreenchange', syncFullscreen);
 
+const gridOptions = document.createElement('fieldset');
+gridOptions.className = 'settings-group';
+const gridLegend = document.createElement('legend');
+gridLegend.textContent = 'Grid';
+gridOptions.append(gridLegend);
+effectOptions.append(gridOptions);
+
 for (const id of effectIds) {
     const label = document.createElement('label');
     const input = document.createElement('input');
@@ -1049,11 +1180,60 @@ for (const id of effectIds) {
         sounds.play('menu-select');
         setEffect(id, input.checked);
         crt.hidden = !effects.crt;
-        if (!effects.pickup) nodePulse?.cancel();
         render();
     });
     label.append(input, visualEffects[id]);
-    effectOptions.append(label);
+    (id === 'grid' ? gridOptions : effectOptions).append(label);
+}
+
+const gridPatterns = [
+    { id: 'dot', label: 'Dot' },
+    { id: 'cell', label: 'Cell' },
+    { id: 'pix', label: 'Pixel' },
+];
+const gridPatternLabel = document.createElement('label');
+const gridPattern = document.createElement('select');
+gridPattern.name = 'grid-pattern';
+for (const pattern of gridPatterns) {
+    gridPattern.add(new Option(pattern.label, pattern.id));
+}
+const savedPattern = readPreference('effect.grid-pattern');
+gridPattern.value = gridPatterns.some(pattern => pattern.id === savedPattern) ? savedPattern : 'pix';
+gridPattern.addEventListener('change', () => {
+    writePreference('effect.grid-pattern', gridPattern.value);
+    if (grid.patterns.has(gridPattern.value)) grid.set(gridPattern.value);
+    render();
+});
+gridPatternLabel.append('Grid pattern', gridPattern);
+gridOptions.append(gridPatternLabel);
+
+for (const setting of [
+    { key: 'grid-opacity', label: 'Grid opacity', defaultValue: '70', min: 0, max: 100, apply: (value: number) => { grid.opacity = value; } },
+    { key: 'grid-scale', label: 'Grid size', defaultValue: '90', min: 50, max: 200, apply: (value: number) => grid.setScale(value) },
+]) {
+    const label = document.createElement('label');
+    label.className = 'effect-range';
+    const input = document.createElement('input');
+    input.type = 'range';
+    input.name = setting.key;
+    input.min = String(setting.min);
+    input.max = String(setting.max);
+    input.step = '5';
+    const saved = readPreference('effect.' + setting.key);
+    input.value = saved && Number.isFinite(Number(saved)) ? saved : setting.defaultValue;
+
+    const update = () => {
+        setting.apply(input.valueAsNumber / 100);
+        input.setAttribute('aria-valuetext', input.value + '%');
+    };
+    update();
+    input.addEventListener('input', () => {
+        update();
+        writePreference('effect.' + setting.key, input.value);
+        render();
+    });
+    label.append(setting.label, input);
+    gridOptions.append(label);
 }
 
 for (const button of Array.from(panel.querySelectorAll<HTMLButtonElement>('button[data-panel]'))) {
@@ -1097,11 +1277,20 @@ gameCanvas.addEventListener('pointermove', event => {
     if (state === 'playing') aim(event);
 });
 gameCanvas.addEventListener('pointerdown', event => {
-    if (state !== 'playing' || event.button !== 0) return;
+    if (state !== 'playing' || event.button !== 0 || firingPointer !== undefined) return;
+    firingPointer = event.pointerId;
     aim(event);
     if (!inMatch || (role === 'host' && peerConnected && !reconnecting)) player.update();
     shoot();
 });
+function releaseFiringPointer(event: PointerEvent) {
+    if (event.pointerId === firingPointer) firingPointer = undefined;
+}
+window.addEventListener('pointerup', releaseFiringPointer, true);
+window.addEventListener('pointercancel', releaseFiringPointer, true);
+window.addEventListener('mouseup', event => {
+    if (event.button === 0) firingPointer = undefined;
+}, true);
 gameCanvas.addEventListener('mousedown', event => {
     if (state !== 'playing' || event.button !== 2) return;
     event.preventDefault();
@@ -1139,15 +1328,23 @@ window.addEventListener('keydown', event => {
         equip(weaponOrder[Number(event.code.slice(-1)) - 1]);
     } else if (event.code === 'Space' && state === 'playing' && event.target === gameCanvas) {
         event.preventDefault();
+        if (event.repeat) return;
+        spaceHeld = true;
         shoot();
     }
 });
+window.addEventListener('keyup', event => {
+    if (event.code === 'Space') spaceHeld = false;
+});
 window.addEventListener('blur', pauseOnExit);
 
-grid.load('pix', './assets/img/pixpat.png').then(() => {
-    grid.set('pix');
-    if (state === 'paused' || state === 'away') render();
-});
+for (const { id } of gridPatterns) {
+    void grid.load(id, './assets/img/' + id + 'pat.png').then(() => {
+        if (gridPattern.value !== id) return;
+        grid.set(id);
+        render();
+    });
+}
 sounds.load('explosion', './assets/audio/explosion.wav');
 for (const sound of ['laser', 'plasma', 'tesla', 'node', 'shield',
     'menu-open', 'menu-hover', 'menu-select', 'menu-back', 'menu-buy']) {

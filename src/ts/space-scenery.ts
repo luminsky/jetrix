@@ -150,7 +150,7 @@ export class SpaceScenery {
     }
 
     update() {
-        if (effects.nebula) this.cloudTravel += 0.31;
+        if (effects.space) this.cloudTravel += 0.31;
         if (effects.debris) this.fieldTravel += 1.05;
         if (!effects.bodies) return;
 
@@ -182,7 +182,7 @@ export class SpaceScenery {
 
     render(offsetX: number, offsetY: number, age: number) {
         ctx.save();
-        if (effects.nebula) {
+        if (effects.space) {
             for (const [i, cloud] of this.clouds.entries()) {
                 const span = width * 2.2;
                 const x = (width * (0.53 + i * 0.63) - this.cloudTravel * (1 + i * 0.32)) % span;

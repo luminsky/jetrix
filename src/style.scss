@@ -60,7 +60,8 @@ body {
     pointer-events: none;
 }
 
-#game-canvas {
+#game-canvas,
+#crt-display {
     position: absolute;
     inset: 0;
     display: block;
@@ -69,18 +70,22 @@ body {
     image-rendering: pixelated;
     touch-action: none;
     transition: filter 0.15s steps(3);
-
-    &.playing {
-        cursor: none;
-        outline: none;
-    }
 }
 
-#game-container:has(#flight-menu:not([hidden])) #game-canvas {
+#game-canvas.playing {
+    cursor: none;
+    outline: none;
+}
+
+#crt-display {
+    pointer-events: none;
+}
+
+#game-container:has(#flight-menu:not([hidden], [inert])) :is(#game-canvas, #crt-display) {
     filter: brightness(0.72) blur(2px);
 }
 
-#game-container:has(#away-pause:not([hidden])) #game-canvas {
+#game-container:has(#away-pause:not([hidden])) :is(#game-canvas, #crt-display) {
     filter: blur(10px);
 }
 
@@ -242,9 +247,12 @@ body {
     display: flex;
     flex-direction: column;
     width: min(32rem, 100%);
+    max-width: 100%;
     max-height: 100%;
     padding: clamp(1rem, 4vw, 1.75rem);
     animation: panel-in 0.27s ease-out both;
+    translate: var(--menu-x, 0px) var(--menu-y, 0px);
+    transition: translate 0.2s ease-out;
 
     &[data-view='upgrade'] { width: min(52rem, 100%); }
 
@@ -339,7 +347,28 @@ button {
     gap: 0.65rem;
 }
 
-#effect-options label {
+.settings-group {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+    gap: 0.65rem;
+    min-width: 0;
+    margin: 0;
+    padding: 0.65rem;
+    border: 1px solid rgba($cyan-bright, 0.28);
+
+    select {
+        min-width: 0;
+        color: $cyan;
+        background: #10152a;
+    }
+}
+
+.audio-options {
+    margin-top: 0.65rem;
+}
+
+#settings label {
     display: flex;
     align-items: center;
     gap: 0.45rem;
@@ -350,6 +379,11 @@ button {
     input {
         margin: 0;
         accent-color: $cyan-bright;
+    }
+
+    &.effect-range {
+        flex-direction: column;
+        align-items: stretch;
     }
 }
 
@@ -696,8 +730,8 @@ $schematic-outline: polygon(0 23%, 32% 29%, 46% 0, 64% 0, 100% 50%, 64% 100%, 46
 }
 
 @keyframes panel-in {
-    from { opacity: 0; transform: translateY(6px); }
-    to { opacity: 1; transform: translateY(0); }
+    from { opacity: 0; transform: translateY(9px) scale(0.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 @keyframes flight-menu-in {
@@ -774,10 +808,16 @@ $schematic-outline: polygon(0 23%, 32% 29%, 46% 0, 64% 0, 100% 50%, 64% 100%, 46
         animation: none;
     }
 
+    #panel {
+        translate: none;
+        transition: none;
+    }
+
     .blueprint-ship::after { opacity: 0; }
 
     button,
-    #game-canvas {
+    #game-canvas,
+    #crt-display {
         transition: none;
     }
 }

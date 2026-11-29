@@ -1,13 +1,12 @@
 export const visualEffects = {
     crt: 'CRT screen',
-    dust: 'Cosmic dust',
+    grid: 'Pixel grid',
+    space: 'Gas clouds & cosmic dust',
     debris: 'Asteroid fields',
     bodies: 'Planets and large stars',
-    nebula: 'Gas clouds',
     palette: 'Shifting space colors',
     parallax: 'Flight parallax',
     ships: 'Ship animation',
-    pickup: 'Node pickup animation',
     explosions: 'Explosion particles',
     flash: 'Background flashes',
 };
@@ -34,8 +33,12 @@ const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').match
 export const effectIds = Object.keys(visualEffects) as VisualEffect[];
 export const effects = {} as Record<VisualEffect, boolean>;
 for (const id of effectIds) {
-    const fallback = !reduceMotion || id === 'crt' || id === 'dust';
-    const saved = readPreference('effect.' + id);
+    const fallback = !reduceMotion || id === 'crt' || id === 'grid' || id === 'space';
+    let saved = readPreference('effect.' + id);
+    if (id === 'space' && saved === null) {
+        const previous = [readPreference('effect.dust'), readPreference('effect.nebula')];
+        saved = previous.includes('off') ? 'off' : previous.includes('on') ? 'on' : null;
+    }
     effects[id] = saved === 'on' || (saved !== 'off' && fallback);
 }
 
