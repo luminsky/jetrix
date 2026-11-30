@@ -93,29 +93,46 @@ export class CrtDisplay {
     private gl: WebGLRenderingContext | null | undefined;
     private ready = false;
     private pixel: WebGLUniformLocation;
+    private program: WebGLProgram | null = null;
+    private buffer: WebGLBuffer | null = null;
+    private texture: WebGLTexture | null = null;
     private maxSize = 0;
     private textureWidth = 0;
     private textureHeight = 0;
 
-    constructor(private canvas: HTMLCanvasElement, redraw: () => void) {
+    constructor(private canvas: HTMLCanvasElement, redraw: () => void, signal: AbortSignal) {
         canvas.addEventListener('webglcontextlost', event => {
             event.preventDefault();
             this.ready = false;
             canvas.hidden = true;
-        });
+            this.program = this.buffer = this.texture = null;
+        }, { signal });
         canvas.addEventListener('webglcontextrestored', () => {
             this.initialize();
             redraw();
-        });
+        }, { signal });
+        signal.addEventListener('abort', () => this.release(), { once: true });
+    }
+
+    private release() {
+        if (this.gl) {
+            this.gl.useProgram(null);
+            this.gl.deleteTexture(this.texture);
+            this.gl.deleteBuffer(this.buffer);
+            this.gl.deleteProgram(this.program);
+        }
+        this.program = this.buffer = this.texture = null;
+        this.ready = false;
+        this.canvas.hidden = true;
     }
 
     private initialize() {
         const gl = this.gl;
-        const program = createProgram(gl);
+        const program = this.program = createProgram(gl);
         if (!program) return;
-        const buffer = gl.createBuffer();
-        const texture = gl.createTexture();
-        if (!buffer || !texture) return;
+        const buffer = this.buffer = gl.createBuffer();
+        const texture = this.texture = gl.createTexture();
+        if (!buffer || !texture) return this.release();
 
         gl.useProgram(program);
         gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
@@ -154,8 +171,7 @@ export class CrtDisplay {
                 gl.uniform2f(this.pixel, 1 / width, 1 / height);
                 gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
                 if (gl.getError() !== gl.NO_ERROR) {
-                    this.ready = false;
-                    this.canvas.hidden = true;
+                    this.release();
                     return;
                 }
                 this.textureWidth = width;
@@ -165,8 +181,7 @@ export class CrtDisplay {
             }
         } catch {
             // A browser can block canvas uploads, for example when opened from file://.
-            this.ready = false;
-            this.canvas.hidden = true;
+            this.release();
             return;
         }
         gl.drawArrays(gl.TRIANGLES, 0, 3);

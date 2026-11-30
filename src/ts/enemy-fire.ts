@@ -20,13 +20,13 @@ export class EnemyFire {
     }
 
     update() {
-        let hit = false;
+        let hit: { x: number; y: number } | undefined;
         this.bolts = this.bolts.filter(bolt => {
             bolt.x += bolt.vx;
             bolt.y += bolt.vy;
             if (bolt.x < -10 || bolt.y < -10 || bolt.x > width + 10 || bolt.y > height + 10) return false;
             if (collideWithCrew(bolt.x - 6, bolt.y - 6, 12, 12)) {
-                hit = true;
+                hit = { x: bolt.x, y: bolt.y };
                 return false;
             }
             return true;

@@ -1,3 +1,4 @@
+import { effectRandom } from './effect-random';
 import { ctx, glow, height, width } from '../main';
 import { Enemy } from './enemy';
 import { drawSprite } from './sprites';
@@ -40,8 +41,8 @@ export class Bullets {
         const path = [from];
         for (let i = 1; i < 8; i++) {
             path.push({
-                x: from.x + (to.x - from.x) * i / 8 + (Math.random() - 0.5) * 20,
-                y: from.y + (to.y - from.y) * i / 8 + (Math.random() - 0.5) * 29,
+                x: from.x + (to.x - from.x) * i / 8 + (effectRandom() - 0.5) * 20,
+                y: from.y + (to.y - from.y) * i / 8 + (effectRandom() - 0.5) * 29,
             });
         }
         this.arcs.push({ path: [...path, to], life: 11 });

@@ -17,15 +17,6 @@ export class EscortDrone {
         this.beam = undefined;
     }
 
-    resize(scaleX: number, scaleY: number) {
-        this.x *= scaleX;
-        this.y *= scaleY;
-        if (this.beam) {
-            this.beam.x *= scaleX;
-            this.beam.y *= scaleY;
-        }
-    }
-
     update() {
         if (!player.upgrades.has('drone')) {
             if (this.active) this.reset();

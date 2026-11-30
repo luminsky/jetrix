@@ -1,4 +1,5 @@
-import { ctx, collideWithCrew, glow, height, player, width } from '../main';
+import type { Role } from './coop';
+import { ctx, nearestPilot, crewShip, collideWithCrew, glow, height, player, width } from '../main';
 import { drawSprite } from './sprites';
 
 const lootThresholds = { standard: [0.61, 0.95], cruiser: [0.36, 0.75, 0.94], boss: [0.13, 0.39, 0.70, 0.91] };
@@ -15,7 +16,7 @@ interface NodePickup {
 
 export class Nodes {
     private pickups: NodePickup[] = [];
-    private arrivals: { x: number; y: number; age: number; phase: number }[] = [];
+    private arrivals: { x: number; y: number; age: number; phase: number; pilot?: Role }[] = [];
 
     drop(x: number, y: number, tier: LootTier) {
         const roll = Math.random();
@@ -41,13 +42,6 @@ export class Nodes {
         this.arrivals = [];
     }
 
-    resize(scaleX: number, scaleY: number) {
-        for (const pickup of [...this.pickups, ...this.arrivals]) {
-            pickup.x *= scaleX;
-            pickup.y *= scaleY;
-        }
-    }
-
     updateEffects() {
         this.arrivals = this.arrivals.filter(effect => ++effect.age < 23);
     }
@@ -71,8 +65,9 @@ export class Nodes {
                 pickup.vy *= -0.6;
             }
             if (player.upgrades.has('magnet')) {
-                const dx = player.x + player.width / 2 - pickup.x;
-                const dy = player.y + player.height / 2 - pickup.y;
+                const target = nearestPilot(pickup.x, pickup.y);
+                const dx = target.x + target.width / 2 - pickup.x;
+                const dy = target.y + target.height / 2 - pickup.y;
                 const distance = Math.hypot(dx, dy);
                 if (distance > 0 && distance < 165) {
                     const pull = Math.min(9, distance) / distance;
@@ -81,9 +76,10 @@ export class Nodes {
                 }
             }
             const y = this.orbY(pickup);
-            if (collideWithCrew(pickup.x - 9, y - 9, 18, 18)) {
+            const pilot = collideWithCrew(pickup.x - 9, y - 9, 18, 18);
+            if (pilot) {
                 collected++;
-                this.arrivals.push({ x: pickup.x, y, age: 0, phase: pickup.phase });
+                this.arrivals.push({ x: pickup.x, y, age: 0, pilot, phase: pickup.phase });
                 return false;
             }
             return pickup.x > -16 && pickup.age < 540;
@@ -124,8 +120,9 @@ export class Nodes {
         for (const arrival of this.arrivals) {
             const t = arrival.age / 23;
             const pull = 1 - (1 - t) ** 3;
-            const x = arrival.x + (player.x + player.width * 0.52 - arrival.x) * pull;
-            const y = arrival.y + (player.y + player.height / 2 - arrival.y) * pull;
+            const ship = crewShip(arrival.pilot ?? 'host');
+            const x = arrival.x + (ship.x + ship.width * 0.52 - arrival.x) * pull;
+            const y = arrival.y + (ship.y + ship.height / 2 - arrival.y) * pull;
             ctx.globalAlpha = 1 - t;
             ctx.strokeStyle = '#81eaff';
             ctx.lineWidth = 1.5;

@@ -17,12 +17,6 @@ export class UpgradePickups {
         this.spawnIn = 450 + Math.floor(Math.random() * 360);
     }
 
-    resize(scaleX: number, scaleY: number) {
-        if (!this.pickup) return;
-        this.pickup.x *= scaleX;
-        this.pickup.y *= scaleY;
-    }
-
     update() {
         if (!this.pickup) {
             if (--this.spawnIn > 0) return;

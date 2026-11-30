@@ -22,6 +22,16 @@ export class Sounds {
         sound.volume = this.volume;
     }
 
+    dispose() {
+        this.onPlay = undefined;
+        for (const sound of this.units.values()) {
+            sound.pause();
+            sound.removeAttribute('src');
+            sound.load();
+        }
+        this.units.clear();
+    }
+
     play(name: string) {
         const sound = this.units.get(name);
         if (!sound) return;

@@ -1,3 +1,4 @@
+import { effectRandom } from './effect-random';
 import { ctx, glow, height, width } from '../main';
 import { effects } from './preferences';
 import { drawSprite } from './sprites';
@@ -32,12 +33,12 @@ export class Explosions {
         if (!effects.explosions) return;
         const count = Math.round(38 * size);
         for (let i = 0; i < count; i++) {
-            const angle = (i + Math.random()) * 2 * Math.PI / count;
-            const speed = 2 + Math.random() * 9 * size;
-            const duration = 16 + Math.random() * 30;
+            const angle = (i + effectRandom()) * 2 * Math.PI / count;
+            const speed = 2 + effectRandom() * 9 * size;
+            const duration = 16 + effectRandom() * 30;
             this.sparks.push({
                 x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
-                life: duration, duration, size: 3 + Math.floor(Math.random() * 5 * size),
+                life: duration, duration, size: 3 + Math.floor(effectRandom() * 5 * size),
             });
         }
     }

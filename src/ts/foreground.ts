@@ -20,19 +20,16 @@ export class Grid {
         if (this.activePattern) this.set(this.activePattern);
     }
 
-    load(name: string, src: string) {
-        return new Promise<CanvasPattern>(resolve => {
-            const image = new Image();
-            image.src = src;
-
-            image.onload = () => {
-                const pattern = ctx.createPattern(image, 'repeat');
-
-                this.patterns.set(name, pattern);
-
-                resolve(pattern);
-            };
-        });
+    async load(name: string, src: string) {
+        const image = new Image();
+        image.src = src;
+        try {
+            await image.decode();
+            const pattern = ctx.createPattern(image, 'repeat');
+            if (pattern) this.patterns.set(name, pattern);
+        } catch {
+            // The other grid patterns can still be used.
+        }
     }
 
     set(name: string) {

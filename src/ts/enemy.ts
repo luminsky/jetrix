@@ -1,6 +1,6 @@
 import { effects } from './preferences';
 import { drawSprite } from './sprites';
-import { ctx, enemyFire, explosions, glow, height, nodes, collideWithCrew, player, score, sounds, width } from '../main';
+import { ctx, enemyFire, explosions, glow, height, nodes, crewShip, collideWithCrew, player, score, sounds, width } from '../main';
 
 const ships = {
     fighter: { width: 100, height: 70, speed: 5, hull: 1, points: 10 },
@@ -21,6 +21,14 @@ const formationProfiles = {
     pincer: { type: 'fighter', speed: 5.4, slots: [-1, 1] },
     sweep: { type: 'interceptor', speed: 5.1, slots: [-1, 0, 1] },
 } as const;
+
+export function isShipType(value: unknown): value is ShipType {
+    return typeof value === 'string' && Object.prototype.hasOwnProperty.call(ships, value);
+}
+
+export function isFlightPattern(value: unknown): value is FlightPattern {
+    return flightPatterns.some(pattern => pattern === value);
+}
 
 export class Enemy {
     static units = new Set<Enemy>();
@@ -109,26 +117,23 @@ export class Enemy {
         }
     }
 
-    static resize(previousWidth: number, previousHeight: number) {
-        for (const unit of this.units) {
-            unit.x += width - previousWidth;
-            unit.spawnY *= height / previousHeight;
-            unit.y = Math.max(0, Math.min(height - unit.height, unit.y * height / previousHeight));
-        }
-    }
-
-    static updateAll(): boolean {
-        let hit = false;
+    static updateAll() {
+        let hit: { x: number; y: number } | undefined;
         for (const unit of this.units) {
             unit.update();
             if (unit.x + unit.width <= 0) {
                 this.units.delete(unit);
-                hit = true;
+                hit = hit || { x: 0, y: unit.y + unit.height / 2 };
                 continue;
             }
-            if (collideWithCrew(unit.x, unit.y, unit.width, unit.height)) {
+            const pilot = collideWithCrew(unit.x, unit.y, unit.width, unit.height);
+            if (pilot) {
                 if (unit.type !== 'boss') unit.destroy();
-                hit = true;
+                const ship = crewShip(pilot);
+                hit = {
+                    x: (Math.max(unit.x, ship.x) + Math.min(unit.x + unit.width, ship.x + ship.width)) / 2,
+                    y: (Math.max(unit.y, ship.y) + Math.min(unit.y + unit.height, ship.y + ship.height)) / 2,
+                };
             }
         }
         return hit;
@@ -143,8 +148,7 @@ export class Enemy {
     }
 
     static applySnapshot(snapshot: ReturnType<typeof Enemy.snapshot>) {
-        this.units = new Set(snapshot.filter(data => Number.isFinite(data.x) && Number.isFinite(data.y) &&
-            Object.prototype.hasOwnProperty.call(ships, data.type)).map(data => {
+        this.units = new Set(snapshot.map(data => {
             const unit = new Enemy(data.type, data.y);
             unit.x = data.x;
             unit.age = data.age;

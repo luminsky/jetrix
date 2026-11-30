@@ -8,6 +8,7 @@ import { Bullets } from './ts/bullets';
 import { EnemyFire } from './ts/enemy-fire';
 import { EscortDrone } from './ts/escort-drone';
 import { Enemy } from './ts/enemy';
+import { sharedSounds, validWorld } from './ts/world-snapshot';
 import { CoopClient, PilotInput, Role, RoomEvent } from './ts/coop';
 import { Leaderboard } from './ts/leaderboard';
 import { Nodes } from './ts/nodes';
@@ -17,7 +18,11 @@ import { Score } from './ts/score';
 import { ShopUpgrade, UpgradeOffers, shopIds, upgradeIds, upgradeSpecs } from './ts/upgrades';
 import { UpgradePickups } from './ts/upgrade-pickups';
 
+const lifetime = new AbortController();
+const { signal } = lifetime;
+let frameId: number;
 export const gameCanvas = document.querySelector<HTMLCanvasElement>('#game-canvas');
+const crtCanvas = document.querySelector<HTMLCanvasElement>('#crt-display');
 const gameContainer = document.getElementById('game-container');
 export const scoreEl = document.getElementById('score');
 export let width = gameCanvas.width;
@@ -46,6 +51,17 @@ export const sounds = new Sounds();
 export const score = new Score();
 export const player = new Player();
 const wingmate = new Player(player.upgrades);
+
+export function crewShip(id: Role) {
+    return id === 'guest' ? wingmate : player;
+}
+
+export function nearestPilot(x: number, y: number) {
+    if (!inMatch) return player;
+    const distance = (ship: Player) =>
+        Math.hypot(x - ship.x - ship.width / 2, y - ship.y - ship.height / 2);
+    return distance(wingmate) < distance(player) ? wingmate : player;
+}
 export const nodes = new Nodes();
 export const enemyFire = new EnemyFire();
 export const explosions = new Explosions();
@@ -54,7 +70,7 @@ export const bullets = new Bullets();
 const bg = new Background();
 const grid = new Grid();
 const vignette = new Vignette();
-const crtDisplay = new CrtDisplay(document.querySelector<HTMLCanvasElement>('#crt-display'), render);
+const crtDisplay = new CrtDisplay(crtCanvas, render, signal);
 const leaderboard = new Leaderboard();
 const displayStatus = document.getElementById('display-status');
 const fullscreenButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('button[data-fullscreen]'));
@@ -123,8 +139,8 @@ gameContainer.addEventListener('pointermove', event => {
     const rect = panelShell.getBoundingClientRect();
     panel.style.setProperty('--menu-x', ((event.clientX - rect.left) / rect.width - 0.5) * 14 + 'px');
     panel.style.setProperty('--menu-y', ((event.clientY - rect.top) / rect.height - 0.5) * 10 + 'px');
-});
-gameContainer.addEventListener('pointerleave', centerPanel);
+}, { signal });
+gameContainer.addEventListener('pointerleave', centerPanel, { signal });
 const startView = document.getElementById('start-view');
 const pauseView = document.getElementById('pause-view');
 const awayPause = document.getElementById('away-pause');
@@ -173,7 +189,6 @@ let inMatch = false;
 let hostPaused = false;
 let networkTick = 0;
 let runSerial = 0;
-const sharedSounds = ['laser', 'plasma', 'tesla', 'explosion', 'node', 'shield'];
 const queuedSounds: string[] = [];
 sounds.onPlay = name => {
     if (inMatch && role === 'host' && sharedSounds.includes(name) && queuedSounds.length < 16) queuedSounds.push(name);
@@ -182,8 +197,9 @@ let remoteShield = false;
 let remoteUpgrades: Record<string, number> = {};
 let guestGun: Weapon = 'laser';
 let wingmateNextShot = 0;
+let lastGuestInputTick = 0;
 let remoteInput: PilotInput = { x: 0.2, y: 0.65, gun: 'laser', fire: false };
-const coop = new CoopClient<ReturnType<typeof captureWorld>>(onRoomEvent);
+const coop = new CoopClient<unknown>(onRoomEvent);
 const workshop = document.getElementById('workshop');
 const settings = document.getElementById('settings');
 const effectOptions = document.getElementById('effect-options');
@@ -202,11 +218,11 @@ syncAudio();
 muteAudio.addEventListener('change', () => {
     syncAudio();
     writePreference('audio.muted', muteAudio.checked ? 'on' : 'off');
-});
+}, { signal });
 audioVolume.addEventListener('input', () => {
     syncAudio();
     writePreference('audio.volume', audioVolume.value);
-});
+}, { signal });
 const crt = document.getElementById('crt');
 const nodeBalance = document.getElementById('node-balance');
 const shopBalance = document.getElementById('shop-balance');
@@ -278,6 +294,8 @@ let pilot = '';
 let hull = maxHull;
 let lastFrame = 0;
 let lag = 0;
+let flightTick = 0;
+let shotRequested = false;
 let nextShotAt = 0;
 let spaceHeld = false;
 let firingPointer: number | undefined;
@@ -289,10 +307,11 @@ let nextWaveIn = 90;
 let balance = 0;
 let nodePulse: Animation | undefined;
 
-export function collideWithCrew(x: number, y: number, w: number, h: number) {
+export function collideWithCrew(x: number, y: number, w: number, h: number): Role | undefined {
     const overlaps = (ship: Player) =>
         x < ship.x + ship.width && x + w > ship.x && y < ship.y + ship.height && y + h > ship.y;
-    return overlaps(player) || (inMatch && role === 'host' && overlaps(wingmate));
+    if (overlaps(player)) return 'host';
+    if (inMatch && role === 'host' && overlaps(wingmate)) return 'guest';
 }
 
 function captureWorld() {
@@ -309,18 +328,10 @@ function captureWorld() {
     };
 }
 
-function applyWorld(world: ReturnType<typeof captureWorld>) {
-    const arrays: unknown[] = [world?.ships, world?.enemies, world?.bullets?.beams, world?.bullets?.plasma,
-        world?.bullets?.bursts, world?.bullets?.arcs, world?.nodes?.pickups, world?.nodes?.arrivals,
-        world?.enemyFire?.bolts, world?.explosions?.sparks, world?.explosions?.bursts];
-    if (!arrays.every(list => Array.isArray(list) && list.length <= 512 &&
-        list.every(item => item && typeof item === 'object')) ||
-        world.bullets.arcs.some(arc => !Array.isArray(arc.path) || !arc.path.length ||
-            arc.path.some(point => !point || !Number.isFinite(point.x) || !Number.isFinite(point.y))) ||
-        world.ships.length !== 2 ||
-        !world.ships.every(ship => Array.isArray(ship) && ship.length === 2 && ship.every(Number.isFinite)) ||
-        ![world.hull, world.maxHull, world.wave, world.balance, world.score].every(Number.isSafeInteger) ||
-        !world.upgrades || !world.pickups || !world.drone) return;
+export type WorldSnapshot = ReturnType<typeof captureWorld>;
+
+function applyWorld(world: unknown) {
+    if (!validWorld(world)) return;
 
     [player.x, player.y] = world.ships[0];
     [wingmate.x, wingmate.y] = world.ships[1];
@@ -342,19 +353,19 @@ function applyWorld(world: ReturnType<typeof captureWorld>) {
     upgradePickups.applySnapshot(world.pickups);
     escortDrone.applySnapshot(world.drone);
     if (hudChanged) updateHud();
-    if (Array.isArray(world.sounds)) {
-        for (const name of world.sounds.slice(0, 16)) if (sharedSounds.includes(name)) sounds.play(name);
-    }
+    for (const name of world.sounds) sounds.play(name);
 }
 
-function sendPilotInput(fire = false) {
+function sendPilotInput(fire = false, held = false) {
     const clamp = (value: number) => Math.max(0, Math.min(1, value));
-    coop.send({ type: 'input', x: clamp(mouseX / width), y: clamp(mouseY / height), gun: guestGun, fire });
+    coop.send({ type: 'input', x: clamp(mouseX / width), y: clamp(mouseY / height), gun: guestGun, fire, held });
 }
 
 function sendHostPause(paused: boolean) {
     if (!inMatch || role !== 'host') return;
-    remoteInput.fire = false;
+    hostPaused = paused;
+    refreshFlightStatus();
+    remoteInput.fire = remoteInput.held = false;
     coop.send({ type: 'pause', paused });
 }
 
@@ -411,7 +422,6 @@ function startRoomRun(names: string[]) {
     inMatch = true;
     hostPaused = false;
     pendingFinish = undefined;
-    resize();
     startRun(names.join(' + '));
     refreshFlightStatus();
 }
@@ -430,7 +440,7 @@ function showTeamResult(result: { score: number; wave: number; saved: boolean })
     showPanel('finished');
 }
 
-function onRoomEvent(event: RoomEvent<ReturnType<typeof captureWorld>>) {
+function onRoomEvent(event: RoomEvent<unknown>) {
     switch (event.type) {
         case 'room':
             role = event.role ?? role;
@@ -447,14 +457,18 @@ function onRoomEvent(event: RoomEvent<ReturnType<typeof captureWorld>>) {
             break;
         case 'peer':
             peerConnected = event.connected;
-            if (!peerConnected) remoteInput.fire = false;
+            if (!peerConnected) {
+                resetFiring();
+                remoteInput.fire = remoteInput.held = false;
+            }
             refreshCoopUi();
             refreshFlightStatus();
             break;
         case 'reconnecting':
             reconnecting = true;
             peerConnected = false;
-            remoteInput.fire = false;
+            remoteInput.fire = remoteInput.held = false;
+            resetFiring();
             if (!role) setPanelView('coop-join');
             roomStatus.textContent = 'Reconnecting to your room…';
             refreshCoopUi();
@@ -467,7 +481,10 @@ function onRoomEvent(event: RoomEvent<ReturnType<typeof captureWorld>>) {
                 startRoomRun(event.names);
                 hostPaused = event.paused;
             }
-            if (event.world && role === 'guest' && inMatch) applyWorld(event.world);
+            if (event.world && role === 'guest' && inMatch) {
+                applyWorld(event.world);
+                if (hostPaused) render();
+            }
             if (event.result) {
                 pilot = event.names.join(' + ');
                 showTeamResult(event.result);
@@ -480,13 +497,18 @@ function onRoomEvent(event: RoomEvent<ReturnType<typeof captureWorld>>) {
             refreshFlightStatus();
             break;
         case 'input':
-            remoteInput = { ...event, fire: event.fire || remoteInput.fire };
+            if (state === 'playing' && peerConnected && !reconnecting) {
+                lastGuestInputTick = flightTick;
+                remoteInput = { ...event, fire: event.fire || remoteInput.fire };
+            }
             break;
         case 'snapshot':
             if (inMatch && role === 'guest') applyWorld(event.world);
             break;
         case 'pause':
             hostPaused = event.paused;
+            if (hostPaused) render();
+            resetFiring();
             refreshFlightStatus();
             break;
         case 'finish':
@@ -543,12 +565,12 @@ function enterRoom(action: 'create' | 'join') {
     coop.enter(action, name, code);
 }
 
-coopName.addEventListener('input', () => coopName.setCustomValidity(''));
-createRoom.addEventListener('click', () => enterRoom('create'));
+coopName.addEventListener('input', () => coopName.setCustomValidity(''), { signal });
+createRoom.addEventListener('click', () => enterRoom('create'), { signal });
 joinRoom.addEventListener('submit', event => {
     event.preventDefault();
     enterRoom('join');
-});
+}, { signal });
 function requestRematch() {
     if (role !== 'host' || !peerConnected || reconnecting || pendingFinish) return;
     launchRoom.disabled = true;
@@ -556,21 +578,21 @@ function requestRematch() {
     coop.send({ type: 'start' });
 }
 
-launchRoom.addEventListener('click', requestRematch);
-rematchRoom.addEventListener('click', requestRematch);
+launchRoom.addEventListener('click', requestRematch, { signal });
+rematchRoom.addEventListener('click', requestRematch, { signal });
 for (const button of [leaveCoop, document.getElementById('leave-result-room')]) {
     button.addEventListener('click', () => {
         clearRoom(true);
         state = 'ready';
         finishDisconnect('You left the co-op room.');
-    });
+    }, { signal });
 }
 
-void fetch('/api/config').then(response => {
+void fetch('/api/config', { signal }).then(response => {
     if (!response.ok) throw new Error('Backend unavailable');
     return response.json();
 }).then(config => {
-    if (typeof config?.coop !== 'boolean') return;
+    if (signal.aborted || typeof config?.coop !== 'boolean') return;
     online = true;
     coopEnabled = config.coop;
     refreshCoopUi();
@@ -626,48 +648,54 @@ function beginWave() {
     updateHud();
 }
 
+function sizeWorldForRun() {
+    const rect = gameContainer.getBoundingClientRect();
+    const aspect = rect.width && rect.height ? rect.width / rect.height : 16 / 9;
+    height = inMatch ? 720 : Math.min(4096, Math.round(Math.max(720, 600 / aspect)));
+    width = inMatch ? 1280 : Math.min(4096, Math.max(600, Math.round(height * aspect)));
+    if (width !== gameCanvas.width || height !== gameCanvas.height) {
+        gameCanvas.width = width;
+        gameCanvas.height = height;
+        ctx.imageSmoothingEnabled = false;
+        bg.resize();
+        grid.resize();
+        vignette.resize();
+    }
+    resize();
+}
+
 function resize() {
-    const rect = gameCanvas.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const aspect = rect.width / rect.height;
-    const previousWidth = width;
-    const previousHeight = height;
-    height = inMatch ? 720 : Math.round(Math.max(720, 600 / aspect));
-    width = inMatch ? 1280 : Math.round(height * aspect);
-    if (width === previousWidth && height === previousHeight) return;
-    gameCanvas.width = width;
-    gameCanvas.height = height;
-    ctx.imageSmoothingEnabled = false;
-    mouseX *= width / previousWidth;
-    mouseY *= height / previousHeight;
-    player.x *= width / previousWidth;
-    player.y *= height / previousHeight;
-    player.update();
-    Enemy.resize(previousWidth, previousHeight);
-    nodes.resize(width / previousWidth, height / previousHeight);
-    upgradePickups.resize(width / previousWidth, height / previousHeight);
-    escortDrone.resize(width / previousWidth, height / previousHeight);
-    bg.resize(width / previousWidth, height / previousHeight);
-    grid.resize();
-    vignette.resize();
-    render();
+    const rect = gameContainer.getBoundingClientRect();
+    const scale = Math.min(rect.width / width, rect.height / height);
+    for (const canvas of [gameCanvas, crtCanvas]) {
+        canvas.style.width = width * scale + 'px';
+        canvas.style.height = height * scale + 'px';
+    }
 }
 
 function update() {
     if (inMatch && (!peerConnected || reconnecting)) return;
-    const guest = inMatch && role === 'guest';
-    if (!guest) player.update();
-    if ((spaceHeld || firingPointer !== undefined) && (guest ? guestGun : player.gun) === 'plasma') shoot();
-    if (guest) {
-        if (!hostPaused && ++networkTick % 3 === 0) sendPilotInput();
+    const pressed = shotRequested;
+    shotRequested = false;
+    const held = spaceHeld || firingPointer !== undefined;
+    if (inMatch && role === 'guest') {
+        networkTick++;
+        if (!hostPaused && (pressed || networkTick % 3 === 0)) sendPilotInput(pressed, held);
         return;
+    }
+    flightTick++;
+    player.update();
+    if ((pressed || (held && player.gun === 'plasma')) && flightTick >= nextShotAt) {
+        nextShotAt = flightTick + shotCooldownTicks(player.gun);
+        player.makeShot();
     }
     if (inMatch && role === 'host') {
         wingmate.update(remoteInput.x * width, remoteInput.y * height);
         wingmate.gun = remoteInput.gun;
-        const now = performance.now();
-        if (remoteInput.fire && now >= wingmateNextShot) {
-            wingmateNextShot = now + shotCooldown(wingmate.gun);
+        // Inputs arrive every three ticks. Expire a held trigger if the guest stops sending.
+        const heldPlasma = remoteInput.held && wingmate.gun === 'plasma' && flightTick - lastGuestInputTick <= 18;
+        if ((remoteInput.fire || heldPlasma) && flightTick >= wingmateNextShot) {
+            wingmateNextShot = flightTick + shotCooldownTicks(wingmate.gun);
             wingmate.makeShot();
         }
         remoteInput.fire = false;
@@ -698,7 +726,8 @@ function update() {
         collisionCooldown = 36;
         if (player.upgrades.absorbHit()) sounds.play('shield');
         else hull--;
-        explosions.add(player.x + player.width / 2, player.y + player.height / 2, hull ? 0.55 : 1.5);
+        const impact = shot || contact;
+        explosions.add(impact.x, impact.y, hull ? 0.55 : 1.5);
         updateHud();
         if (hull === 0) {
             if (inMatch && role === 'host') {
@@ -709,7 +738,7 @@ function update() {
                 if (online) {
                     const finishedRun = runSerial;
                     const status = (message: string) => {
-                        if (runSerial === finishedRun) setNetworkStatus(message);
+                        if (!signal.aborted && runSerial === finishedRun) setNetworkStatus(message);
                     };
                     void leaderboard.publish(pilot, score.count, wave).then(
                         () => status('Result saved to Global solo.'),
@@ -751,7 +780,7 @@ function render() {
 }
 
 function frame(now: number) {
-    const onlineHold = inMatch && role === 'host' && (!peerConnected || reconnecting);
+    const onlineHold = inMatch && (!peerConnected || reconnecting || (role === 'guest' && hostPaused));
     const animate = !onlineHold && state !== 'paused' && state !== 'quick' && state !== 'away';
     if (animate) {
         lag += Math.max(0, Math.min(now - lastFrame, 5 * tick));
@@ -775,10 +804,11 @@ function frame(now: number) {
     }
 
     lastFrame = now;
-    requestAnimationFrame(frame);
+    if (!signal.aborted) frameId = requestAnimationFrame(frame);
 }
 
 function showPanel(nextState: 'paused' | 'finished', view: PanelView = 'pause') {
+    resetFiring();
     state = nextState;
     if (nextState === 'paused') sendHostPause(true);
     hideMenu(flightMenu);
@@ -796,8 +826,7 @@ function showPanel(nextState: 'paused' | 'finished', view: PanelView = 'pause') 
 }
 
 function play() {
-    spaceHeld = false;
-    firingPointer = undefined;
+    resetFiring();
     state = 'playing';
     sendHostPause(false);
     hideMenu(flightMenu);
@@ -838,13 +867,13 @@ function renderRecords() {
     rankingStatus.textContent = 'Loading global scores…';
     rankingStatus.hidden = false;
     void leaderboard.fetchGlobal(ranking).then(results => {
-        if (request !== rankingRequest) return;
+        if (signal.aborted || request !== rankingRequest) return;
         updateRankingPanel(() => {
             rankingStatus.hidden = true;
             leaderboard.render(list, empty, results);
         });
     }, () => {
-        if (request !== rankingRequest) return;
+        if (signal.aborted || request !== rankingRequest) return;
         updateRankingPanel(() => {
             rankingStatus.textContent = 'Global ranking is unavailable. Local records still work offline.';
         });
@@ -854,7 +883,7 @@ function renderRecords() {
 for (const button of rankingButtons) button.addEventListener('click', () => {
     ranking = button.dataset.ranking as typeof ranking;
     updateRankingPanel(renderRecords);
-});
+}, { signal });
 
 function aim(event: PointerEvent) {
     const rect = gameCanvas.getBoundingClientRect();
@@ -866,24 +895,22 @@ function aim(event: PointerEvent) {
     mouseY = point.y * height;
 }
 
-function shotCooldown(gun: Weapon) {
+function shotCooldownTicks(gun: Weapon) {
     const cycling = player.upgrades.has('rapidCycle') ? 0.82 : 1;
     const boost = player.upgrades.has('overdrive') ? 0.62 : 1;
-    return weapons[gun].cooldown * cycling * boost;
+    return Math.ceil(weapons[gun].cooldown * cycling * boost / tick);
 }
 
-function shoot() {
-    const now = performance.now();
-    if (state !== 'playing' || now < nextShotAt || (inMatch && (!peerConnected || reconnecting))) return;
-    if (inMatch && role === 'guest') {
-        if (!hostPaused) {
-            sendPilotInput(true);
-            nextShotAt = now + 100;
-        }
-        return;
-    }
-    nextShotAt = now + shotCooldown(player.gun);
-    player.makeShot();
+function requestShot() {
+    if (inMatch && (!peerConnected || reconnecting || hostPaused)) return;
+    shotRequested = true;
+}
+
+function resetFiring() {
+    spaceHeld = false;
+    firingPointer = undefined;
+    shotRequested = false;
+    if (inMatch && role === 'guest' && peerConnected && !hostPaused) sendPilotInput();
 }
 
 form.addEventListener('submit', event => {
@@ -900,11 +927,12 @@ form.addEventListener('submit', event => {
     nameInput.value = name;
     writePreference('last-pilot', name);
     startRun(name);
-});
+}, { signal });
 
 function startRun(name: string) {
     runSerial++;
     pilot = name;
+    sizeWorldForRun();
     setNetworkStatus('');
     bg.resetScene();
     score.clear();
@@ -924,8 +952,10 @@ function startRun(name: string) {
     mouseX = player.x = fit(width * 0.2);
     mouseY = player.y = fit(height / 2);
     hull = maxHull;
+    flightTick = 0;
     nextShotAt = 0;
     wingmateNextShot = 0;
+    lastGuestInputTick = 0;
     networkTick = 0;
     guestGun = wingmate.gun = 'laser';
     wingmate.x = width * 0.2;
@@ -940,6 +970,7 @@ function startRun(name: string) {
         noticeTime = 0;
     }
     play();
+    if (document.hidden) pauseOnExit(true);
 }
 
 function upgradeStatus(upgrade: ShopUpgrade) {
@@ -1005,7 +1036,7 @@ for (const { upgrade, button } of upgradeControls) {
         updateHud();
         renderWorkshop();
         if (button.disabled) closeButton.focus({ preventScroll: true });
-    });
+    }, { signal });
 }
 
 function setPanelView(view: PanelView) {
@@ -1078,6 +1109,7 @@ function pauseFromControls() {
 
 function openFlightMenu(event: MouseEvent) {
     sounds.play('menu-open');
+    resetFiring();
     state = 'quick';
     sendHostPause(true);
     gameCanvas.classList.remove('playing');
@@ -1114,11 +1146,10 @@ function releaseFlightMenu(event: MouseEvent) {
     play();
 }
 
-function pauseOnExit() {
-    spaceHeld = false;
-    firingPointer = undefined;
+function pauseOnExit(hostAway = false) {
+    resetFiring();
     if (state !== 'playing' && state !== 'quick') return;
-    if (inMatch && state === 'playing') return;
+    if (inMatch && state === 'playing' && !(hostAway && role === 'host')) return;
     state = 'away';
     sendHostPause(true);
     hideMenu(flightMenu);
@@ -1159,9 +1190,9 @@ for (const button of fullscreenButtons) {
     button.addEventListener('click', () => {
         sounds.play('menu-select');
         void toggleFullscreen();
-    });
+    }, { signal });
 }
-document.addEventListener('fullscreenchange', syncFullscreen);
+document.addEventListener('fullscreenchange', syncFullscreen, { signal });
 
 const gridOptions = document.createElement('fieldset');
 gridOptions.className = 'settings-group';
@@ -1181,7 +1212,7 @@ for (const id of effectIds) {
         setEffect(id, input.checked);
         crt.hidden = !effects.crt;
         render();
-    });
+    }, { signal });
     label.append(input, visualEffects[id]);
     (id === 'grid' ? gridOptions : effectOptions).append(label);
 }
@@ -1203,7 +1234,7 @@ gridPattern.addEventListener('change', () => {
     writePreference('effect.grid-pattern', gridPattern.value);
     if (grid.patterns.has(gridPattern.value)) grid.set(gridPattern.value);
     render();
-});
+}, { signal });
 gridPatternLabel.append('Grid pattern', gridPattern);
 gridOptions.append(gridPatternLabel);
 
@@ -1231,7 +1262,7 @@ for (const setting of [
         update();
         writePreference('effect.' + setting.key, input.value);
         render();
-    });
+    }, { signal });
     label.append(setting.label, input);
     gridOptions.append(label);
 }
@@ -1240,7 +1271,7 @@ for (const button of Array.from(panel.querySelectorAll<HTMLButtonElement>('butto
     button.addEventListener('click', () => {
         sounds.play('menu-select');
         setPanelView(button.dataset.panel as PanelView);
-    });
+    }, { signal });
 }
 for (const button of weaponControls) {
     button.addEventListener('click', () => {
@@ -1248,18 +1279,18 @@ for (const button of weaponControls) {
             sounds.play('menu-select');
             equip(button.dataset.gun as Weapon);
         }
-    });
+    }, { signal });
 }
 crt.hidden = !effects.crt;
 nameInput.value = (readPreference('last-pilot') ?? '').trim().slice(0, nameInput.maxLength);
 
-nameInput.addEventListener('input', () => nameInput.setCustomValidity(''));
-closeButton.addEventListener('click', closePanel);
+nameInput.addEventListener('input', () => nameInput.setCustomValidity(''), { signal });
+closeButton.addEventListener('click', closePanel, { signal });
 panelShell.addEventListener('click', event => {
     if (event.target === panelShell) closePanel();
-});
-awayPause.addEventListener('click', play);
-pauseButton.addEventListener('click', pauseFromControls);
+}, { signal });
+awayPause.addEventListener('click', play, { signal });
+pauseButton.addEventListener('click', pauseFromControls, { signal });
 
 let lastHoverSound = -Infinity;
 for (const menu of [panel, flightMenu]) {
@@ -1270,48 +1301,47 @@ for (const menu of [panel, flightMenu]) {
         if (now - lastHoverSound < 75) return;
         lastHoverSound = now;
         sounds.play('menu-hover');
-    });
+    }, { signal });
 }
 
 gameCanvas.addEventListener('pointermove', event => {
     if (state === 'playing') aim(event);
-});
+}, { signal });
 gameCanvas.addEventListener('pointerdown', event => {
     if (state !== 'playing' || event.button !== 0 || firingPointer !== undefined) return;
     firingPointer = event.pointerId;
     aim(event);
-    if (!inMatch || (role === 'host' && peerConnected && !reconnecting)) player.update();
-    shoot();
-});
+    requestShot();
+}, { signal });
 function releaseFiringPointer(event: PointerEvent) {
     if (event.pointerId === firingPointer) firingPointer = undefined;
 }
-window.addEventListener('pointerup', releaseFiringPointer, true);
-window.addEventListener('pointercancel', releaseFiringPointer, true);
+window.addEventListener('pointerup', releaseFiringPointer, { capture: true, signal });
+window.addEventListener('pointercancel', releaseFiringPointer, { capture: true, signal });
 window.addEventListener('mouseup', event => {
     if (event.button === 0) firingPointer = undefined;
-}, true);
+}, { capture: true, signal });
 gameCanvas.addEventListener('mousedown', event => {
     if (state !== 'playing' || event.button !== 2) return;
     event.preventDefault();
     openFlightMenu(event);
-});
+}, { signal });
 gameContainer.addEventListener('contextmenu', event => {
     if (state === 'playing' || state === 'quick' || event.target === gameCanvas) event.preventDefault();
-});
-window.addEventListener('mouseup', releaseFlightMenu);
+}, { signal });
+window.addEventListener('mouseup', releaseFlightMenu, { signal });
 document.documentElement.addEventListener('pointerleave', event => {
     if (event.pointerType === 'mouse') pauseOnExit();
-});
+}, { signal });
 document.documentElement.addEventListener('pointerenter', event => {
-    if (state === 'away' && event.pointerType === 'mouse' && event.buttons === 0 && !document.hidden) {
+    if (state === 'away' && event.pointerType === 'mouse' && event.buttons === 0 && !document.hidden && document.hasFocus()) {
         aim(event);
         play();
     }
-});
+}, { signal });
 document.addEventListener('visibilitychange', () => {
-    if (document.hidden) pauseOnExit();
-});
+    if (document.hidden) pauseOnExit(true);
+}, { signal });
 window.addEventListener('keydown', event => {
     if (event.key.toLowerCase() === 'f' && !event.repeat && !event.isComposing &&
         !event.ctrlKey && !event.metaKey && !event.altKey &&
@@ -1330,21 +1360,26 @@ window.addEventListener('keydown', event => {
         event.preventDefault();
         if (event.repeat) return;
         spaceHeld = true;
-        shoot();
+        requestShot();
     }
-});
+}, { signal });
 window.addEventListener('keyup', event => {
     if (event.code === 'Space') spaceHeld = false;
-});
-window.addEventListener('blur', pauseOnExit);
+}, { signal });
+window.addEventListener('blur', () => pauseOnExit(true), { signal });
 
-for (const { id } of gridPatterns) {
-    void grid.load(id, './assets/img/' + id + 'pat.png').then(() => {
-        if (gridPattern.value !== id) return;
-        grid.set(id);
-        render();
-    });
-}
+void Promise.all(gridPatterns.map(({ id }) => grid.load(id, './assets/img/' + id + 'pat.png'))).then(() => {
+    if (signal.aborted) return;
+    for (const option of Array.from(gridPattern.options)) option.disabled = !grid.patterns.has(option.value);
+    const available = grid.patterns.has(gridPattern.value) ? gridPattern.value :
+        gridPatterns.find(({ id }) => grid.patterns.has(id))?.id;
+    gridPattern.disabled = !available;
+    if (available) {
+        gridPattern.value = available;
+        grid.set(available);
+    }
+    render();
+});
 sounds.load('explosion', './assets/audio/explosion.wav');
 for (const sound of ['laser', 'plasma', 'tesla', 'node', 'shield',
     'menu-open', 'menu-hover', 'menu-select', 'menu-back', 'menu-buy']) {
@@ -1352,7 +1387,32 @@ for (const sound of ['laser', 'plasma', 'tesla', 'node', 'shield',
 }
 sounds.load('death', './assets/audio/death.wav');
 
-new ResizeObserver(resize).observe(gameCanvas);
-resize();
+const viewportObserver = new ResizeObserver(resize);
+viewportObserver.observe(gameContainer);
+sizeWorldForRun();
 render();
-requestAnimationFrame(frame);
+frameId = requestAnimationFrame(frame);
+
+export function disposeGame() {
+    if (signal.aborted) return;
+    lifetime.abort();
+    cancelAnimationFrame(frameId);
+    viewportObserver.disconnect();
+    coop.disconnect();
+    sounds.dispose();
+    panelTransition?.cancel();
+    panelResize?.cancel();
+    nodePulse?.cancel();
+    for (const menu of [panelShell, flightMenu]) {
+        menuExits.get(menu)?.cancel();
+        menu.inert = false;
+    }
+    for (const { button } of upgradeControls) button.remove();
+    for (const { badge } of upgradeBadges) badge.remove();
+    effectOptions.replaceChildren();
+}
+
+window.addEventListener('pagehide', event => {
+    if (event.persisted) pauseOnExit(true);
+    else disposeGame();
+}, { signal });

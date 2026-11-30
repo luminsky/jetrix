@@ -137,7 +137,7 @@ export function attachRooms(server, { publicOrigin, saveResult }) {
             if (message.type === 'input' && !host && connected(room) && !room.paused) {
                 const { x, y, gun, fire } = message;
                 if (Number.isFinite(x) && x >= 0 && x <= 1 && Number.isFinite(y) && y >= 0 && y <= 1 &&
-                    ['laser', 'plasma', 'tesla'].includes(gun)) send(room.host.socket, { type: 'input', x, y, gun, fire: fire === true });
+                    ['laser', 'plasma', 'tesla'].includes(gun)) send(room.host.socket, { type: 'input', x, y, gun, fire: fire === true, held: message.held === true });
                 return;
             }
             if (message.type === 'snapshot' && host && message.world && typeof message.world === 'object') {

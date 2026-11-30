@@ -1,7 +1,7 @@
 import type { Weapon } from './player';
 
 export type Role = 'host' | 'guest';
-export interface PilotInput { x: number; y: number; gun: Weapon; fire: boolean; }
+export interface PilotInput { x: number; y: number; gun: Weapon; fire: boolean; held?: boolean; }
 
 interface ResumeTicket { code: string; token: string; }
 interface Result { type: 'finish'; score: number; wave: number; saved: boolean; }
@@ -50,7 +50,9 @@ export class CoopClient<World> {
         const socket = new WebSocket(url);
         this.socket = socket;
         this.watch(socket, 6000);
-        socket.addEventListener('open', () => this.send(first));
+        socket.addEventListener('open', () => {
+            if (this.socket === socket) this.send(first);
+        });
         socket.addEventListener('message', event => {
             if (this.socket !== socket) return;
             let message: RoomEvent<World> | { type: 'heartbeat' };
@@ -105,13 +107,18 @@ export class CoopClient<World> {
     }
 
     close() {
+        this.disconnect();
+        try { sessionStorage.removeItem(storageKey); } catch { /* nothing to clear */ }
+    }
+
+    // A guest can resume after a reload using the ticket in session storage.
+    disconnect() {
         const socket = this.socket;
         this.socket = undefined;
         this.ticket = undefined;
         this.reconnectUntil = 0;
         window.clearTimeout(this.retry);
         window.clearTimeout(this.connectionTimeout);
-        try { sessionStorage.removeItem(storageKey); } catch { /* nothing to clear */ }
         socket?.close();
     }
 }

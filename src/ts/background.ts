@@ -1,3 +1,4 @@
+import { effectRandom } from './effect-random';
 import { ctx, height, player, width } from '../main';
 import { effects } from './preferences';
 import { SpaceScenery } from './space-scenery';
@@ -50,7 +51,7 @@ export class Background {
         this.scenery.reset();
     }
 
-    resize(scaleX = 1, scaleY = 1) {
+    resize() {
         this.gradients = palettes.map(({ edge, center }) => {
             const gradient = ctx.createLinearGradient(0, 0, 0, height);
             gradient.addColorStop(0, edge);
@@ -68,16 +69,15 @@ export class Background {
         const stars = Math.min(140, Math.round(width * height / 13500));
         this.stars = Array.from({ length: stars }, () => this.particle(false));
         this.dust = Array.from({ length: Math.min(180, stars * 2) }, () => this.particle(true));
-        this.scenery.resize(scaleX, scaleY);
     }
 
     private particle(dust: boolean): DriftParticle {
         return {
-            x: Math.random() * width,
-            y: Math.random() * height,
-            speed: dust ? 0.09 + Math.random() * 0.58 : 0.45 + Math.random() * 2.5,
-            size: dust ? 1 + Math.random() * 1.6 : 2 + Math.random() * 3,
-            alpha: dust ? 0.09 + Math.random() * 0.24 : 0.26 + Math.random() * 0.42,
+            x: effectRandom() * width,
+            y: effectRandom() * height,
+            speed: dust ? 0.09 + effectRandom() * 0.58 : 0.45 + effectRandom() * 2.5,
+            size: dust ? 1 + effectRandom() * 1.6 : 2 + effectRandom() * 3,
+            alpha: dust ? 0.09 + effectRandom() * 0.24 : 0.26 + effectRandom() * 0.42,
         };
     }
 

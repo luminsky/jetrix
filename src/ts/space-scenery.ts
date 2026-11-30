@@ -1,3 +1,4 @@
+import { effectRandom } from './effect-random';
 import { ctx, height, width } from '../main';
 import { effects } from './preferences';
 import { drawSprite } from './sprites';
@@ -121,18 +122,18 @@ export class SpaceScenery {
     private bodyCountdown = 0;
     private cloudTravel = 0;
     private fields = Array.from({ length: 2 }, (_, i) => Array.from({ length: i ? 10 : 16 }, (_, j) => ({
-        x: Math.random() * 0.98,
-        y: Math.random() - 0.5,
-        size: 5 + Math.random() * 14,
-        alpha: 0.075 + Math.random() * 0.12,
+        x: effectRandom() * 0.98,
+        y: effectRandom() - 0.5,
+        size: 5 + effectRandom() * 14,
+        alpha: 0.075 + effectRandom() * 0.12,
         sprite: rockSprites[(j + i) % rockSprites.length],
     })));
     private loneRocks = Array.from({ length: 4 }, (_, i) => ({
-        offset: (i + Math.random() * 0.6) / 4,
-        y: 0.12 + Math.random() * 0.76,
-        size: 22 + Math.random() * 27,
-        alpha: 0.27 + Math.random() * 0.20,
-        speed: 0.52 + Math.random() * 0.36,
+        offset: (i + effectRandom() * 0.6) / 4,
+        y: 0.12 + effectRandom() * 0.76,
+        size: 22 + effectRandom() * 27,
+        alpha: 0.27 + effectRandom() * 0.20,
+        speed: 0.52 + effectRandom() * 0.36,
         sprite: rockSprites[i % rockSprites.length],
     }));
     private fieldTravel = 0;
@@ -140,13 +141,6 @@ export class SpaceScenery {
     reset() {
         this.bodies = [];
         this.newSector(true);
-    }
-
-    resize(scaleX: number, scaleY: number) {
-        for (const body of this.bodies) {
-            body.x *= scaleX;
-            body.y *= scaleY;
-        }
     }
 
     update() {
@@ -163,21 +157,21 @@ export class SpaceScenery {
     }
 
     private newSector(initial: boolean) {
-        const roll = Math.random();
+        const roll = effectRandom();
         const count = roll < 0.26 ? 0 : roll < 0.65 ? 1 : roll < 0.94 ? 2 : 3;
         for (let i = 0; i < count && this.bodies.length < 3; i++) {
-            const star = Math.random() < 0.37;
+            const star = effectRandom() < 0.37;
             const variants = star ? this.stars : this.planets;
-            const depth = 0.2 + Math.random() * 0.75;
+            const depth = 0.2 + effectRandom() * 0.75;
             const size = (star ? 32 : 67) + depth * (star ? 57 : 164);
             this.bodies.push({
-                texture: variants[Math.floor(Math.random() * variants.length)],
+                texture: variants[Math.floor(effectRandom() * variants.length)],
                 x: initial ? width * (i + 1) / (count + 1) : width + size + 115 * i,
-                y: height * (0.14 + Math.random() * 0.72),
+                y: height * (0.14 + effectRandom() * 0.72),
                 size, depth, star,
             });
         }
-        this.bodyCountdown = 900 + Math.round(Math.random() * 660);
+        this.bodyCountdown = 900 + Math.round(effectRandom() * 660);
     }
 
     render(offsetX: number, offsetY: number, age: number) {
