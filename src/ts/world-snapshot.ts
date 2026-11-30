@@ -42,8 +42,9 @@ function impact(value: unknown, duration: number) {
 }
 
 function enemy(value: unknown) {
-    return point(value) && isShipType(value.type) && count(value.age) && between(value.attack, -1, 189) &&
+    return point(value) && optional(value.id, id => count(id, 1)) && isShipType(value.type) && count(value.age) && between(value.attack, -1, 189) &&
         between(value.hull, 1, 8) && between(value.hitFlash, 0, 5) && between(value.jammed, 0, 42) &&
+        optional(value.aimAngle, angle => between(angle, -Math.PI, Math.PI)) &&
         optional(value.bossImpact, hit => impact(hit, 18)) && optional(value.shieldHit, hit => impact(hit, 10)) &&
         optional(value.formation, f => record(f) && isFlightPattern(f.pattern) &&
             [-1, 0, 1].some(slot => slot === f.slot) && (f.direction === -1 || f.direction === 1));
@@ -77,6 +78,14 @@ export const sharedSounds = ['laser', 'plasma', 'tesla', 'explosion', 'node', 's
 export function validWorld(value: unknown): value is WorldSnapshot {
     if (!record(value)) return false;
     const { ships, upgrades, enemyFire, pickups, drone } = value;
+    if (value.tick !== undefined) {
+        if (!count(value.tick) || !Array.isArray(value.enemies) || value.enemies.length > 512) return false;
+        const ids = new Set<number>();
+        for (const unit of value.enemies) {
+            if (!record(unit) || typeof unit.id !== 'number' || ids.has(unit.id)) return false;
+            ids.add(unit.id);
+        }
+    }
     return Array.isArray(ships) && ships.length === 2 &&
         ships.every(ship => Array.isArray(ship) && ship.length === 2 && ship.every(coordinate)) &&
         count(value.maxHull, 1) && between(value.maxHull, 1, 4) && count(value.hull) &&

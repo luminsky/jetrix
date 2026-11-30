@@ -1,3 +1,5 @@
+import { retain } from './retain';
+import { boxEntry } from './collision';
 import { effectRandom } from './effect-random';
 import { ctx, glow, height, width } from '../main';
 import { Enemy } from './enemy';
@@ -56,17 +58,17 @@ export class Bullets {
     }
 
     update(playing: boolean) {
-        this.beams = this.beams.filter(beam => {
+        retain(this.beams, beam => {
             if (beam.x + 50 < beam.end) beam.x += 50;
             return (beam.age -= 0.02) > 0;
         });
-        this.bursts = this.bursts.filter(burst => --burst.life > 0);
-        this.arcs = this.arcs.filter(arc => --arc.life > 0);
+        retain(this.bursts, burst => --burst.life > 0);
+        retain(this.arcs, arc => --arc.life > 0);
         if (!playing) {
-            this.plasma = [];
+            this.plasma.length = 0;
             return;
         }
-        this.plasma = this.plasma.filter(shot => {
+        retain(this.plasma, shot => {
             let target: Enemy | undefined;
             let impactTime = Infinity;
             for (const unit of Enemy.units) {
@@ -78,9 +80,11 @@ export class Bullets {
             }
             if (target) {
                 const x = shot.x + shot.vx * impactTime;
-                const y = Math.max(target.y, Math.min(target.y + target.height, shot.y + shot.vy * impactTime));
+                const impactY = shot.y + shot.vy * impactTime;
+                const remainingDY = (target.y - target.previousY) * (1 - impactTime);
+                const y = Math.max(target.y, Math.min(target.y + target.height, impactY + remainingDY));
                 target.hit(y, 2);
-                if (shot.explosive) this.plasmaBurst(x, y, target);
+                if (shot.explosive) this.plasmaBurst(x, impactY, target);
                 return false;
             }
             shot.x += shot.vx;
@@ -92,20 +96,9 @@ export class Bullets {
     // Find the first point where the shot's path enters an enemy's bounds this tick.
     private plasmaEntry(shot: PlasmaShot, unit: Enemy) {
         const radius = 5;
-        let entry = Math.max(0, (unit.x - radius - shot.x) / shot.vx);
-        let exit = Math.min(1, (unit.x + unit.width + radius - shot.x) / shot.vx);
-        if (entry > exit) return Infinity;
-        const top = unit.y - radius;
-        const bottom = unit.y + unit.height + radius;
-        if (shot.vy) {
-            const a = (top - shot.y) / shot.vy;
-            const b = (bottom - shot.y) / shot.vy;
-            entry = Math.max(entry, Math.min(a, b));
-            exit = Math.min(exit, Math.max(a, b));
-        } else if (shot.y < top || shot.y > bottom) {
-            return Infinity;
-        }
-        return entry <= exit ? entry : Infinity;
+        return boxEntry(shot.x, shot.y, shot.vx - (unit.x - unit.previousX), shot.vy - (unit.y - unit.previousY),
+            unit.previousX - radius, unit.previousY - radius,
+            unit.previousX + unit.width + radius, unit.previousY + unit.height + radius);
     }
 
     private plasmaBurst(x: number, y: number, directTarget: Enemy) {

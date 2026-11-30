@@ -1,6 +1,8 @@
+import { bossSpread, singleShot } from './enemy-fire';
+import type { Player } from './player';
 import { effects } from './preferences';
 import { drawSprite } from './sprites';
-import { ctx, enemyFire, explosions, glow, height, nodes, crewShip, collideWithCrew, player, score, sounds, width } from '../main';
+import { ctx, enemyFire, explosions, glow, height, nodes, crewImpact, nearestPilot, score, sounds, width } from '../main';
 
 const ships = {
     fighter: { width: 100, height: 70, speed: 5, hull: 1, points: 10 },
@@ -33,14 +35,21 @@ export function isFlightPattern(value: unknown): value is FlightPattern {
 export class Enemy {
     static units = new Set<Enemy>();
     static spawnIn = 35;
+    private static nextId = 1;
+    private static remoteUnits = new Map<number, Enemy>();
 
     x = width;
+    previousX = width;
+    previousY: number;
     y: number;
     width: number;
     height: number;
     private hull: number;
     private age = 0;
     private attack = -1;
+    private aimAngle?: number;
+    private trackedPilot?: Player;
+    private readonly spawnScore = score.count;
     private jammed = 0;
     private leader?: Enemy;
     private reinforcement = false;
@@ -53,11 +62,12 @@ export class Enemy {
     private spawnY: number;
     private ship: typeof ships[ShipType];
 
-    constructor(private type: ShipType, y: number) {
+    constructor(private type: ShipType, y: number, private readonly id = Enemy.nextId++) {
         this.ship = ships[type];
         this.width = this.ship.width;
         this.height = this.ship.height;
         this.hull = this.ship.hull;
+        this.previousY = y;
         this.spawnY = y;
         this.y = y;
         if (type === 'boss') this.wing = [-1, 1].map(offset => ({ offset, respawnIn: 0 }));
@@ -65,6 +75,7 @@ export class Enemy {
 
     static reset() {
         this.units.clear();
+        this.remoteUnits.clear();
         this.spawnIn = 35;
     }
 
@@ -117,23 +128,27 @@ export class Enemy {
         }
     }
 
-    static updateAll() {
+    static moveAll() {
+        for (const unit of this.units) {
+            unit.previousX = unit.x;
+            unit.previousY = unit.y;
+            unit.update();
+        }
+    }
+
+    static resolveContacts() {
         let hit: { x: number; y: number } | undefined;
         for (const unit of this.units) {
-            unit.update();
             if (unit.x + unit.width <= 0) {
                 this.units.delete(unit);
                 hit = hit || { x: 0, y: unit.y + unit.height / 2 };
                 continue;
             }
-            const pilot = collideWithCrew(unit.x, unit.y, unit.width, unit.height);
-            if (pilot) {
+            const impact = crewImpact(unit.previousX, unit.previousY, unit.width, unit.height,
+                unit.x - unit.previousX, unit.y - unit.previousY);
+            if (impact) {
                 if (unit.type !== 'boss') unit.destroy();
-                const ship = crewShip(pilot);
-                hit = {
-                    x: (Math.max(unit.x, ship.x) + Math.min(unit.x + unit.width, ship.x + ship.width)) / 2,
-                    y: (Math.max(unit.y, ship.y) + Math.min(unit.y + unit.height, ship.y + ship.height)) / 2,
-                };
+                hit = impact;
             }
         }
         return hit;
@@ -141,32 +156,45 @@ export class Enemy {
 
     static snapshot() {
         return Array.from(this.units, unit => ({
-            type: unit.type, x: unit.x, y: unit.y, age: unit.age, attack: unit.attack,
-            hull: unit.hull, hitFlash: unit.hitFlash, jammed: unit.jammed,
+            id: unit.id, type: unit.type, x: unit.x, y: unit.y, age: unit.age, attack: unit.attack,
+            aimAngle: unit.aimAngle, hull: unit.hull, hitFlash: unit.hitFlash, jammed: unit.jammed,
             bossImpact: unit.bossImpact, shieldHit: unit.shieldHit, formation: unit.formation,
         }));
     }
 
-    static applySnapshot(snapshot: ReturnType<typeof Enemy.snapshot>) {
-        this.units = new Set(snapshot.map(data => {
-            const unit = new Enemy(data.type, data.y);
+    static applySnapshot(snapshot: ReturnType<typeof Enemy.snapshot>, fraction = 1, smooth = false) {
+        this.units.clear();
+        for (const data of snapshot) {
+            const existing = this.remoteUnits.get(data.id);
+            const unit = existing?.type === data.type ? existing : new Enemy(data.type, data.y, data.id);
+            const blend = smooth && unit === existing;
+            unit.previousX = blend ? unit.previousX + (unit.x - unit.previousX) * fraction : data.x;
+            unit.previousY = blend ? unit.previousY + (unit.y - unit.previousY) * fraction : data.y;
             unit.x = data.x;
             unit.age = data.age;
             unit.attack = data.attack;
+            unit.aimAngle = data.aimAngle;
             unit.hull = data.hull;
             unit.hitFlash = data.hitFlash;
             unit.jammed = data.jammed;
             unit.bossImpact = data.bossImpact;
             unit.shieldHit = data.shieldHit;
             unit.formation = data.formation;
-            return unit;
-        }));
+            this.units.add(unit);
+            if (data.id !== undefined) this.remoteUnits.set(data.id, unit);
+        }
+        for (const [id, unit] of this.remoteUnits) {
+            if (!this.units.has(unit)) this.remoteUnits.delete(id);
+        }
     }
 
-    static renderAll() {
+    static renderAll(fraction = 1) {
         for (const unit of this.units) {
-            if (unit.x > width + 40) continue;
+            const x = unit.previousX + (unit.x - unit.previousX) * fraction;
+            const y = unit.previousY + (unit.y - unit.previousY) * fraction;
+            if (x > width + 40) continue;
             ctx.save();
+            ctx.translate(Math.round(x) - Math.round(unit.x), Math.round(y) - Math.round(unit.y));
             if (effects.ships) {
                 const bob = Math.round(Math.sin(unit.age / 13 + unit.spawnY / 31) * 2);
                 ctx.translate(0, bob);
@@ -194,8 +222,10 @@ export class Enemy {
             if (this.x === station) {
                 this.attack = (this.attack + 1) % 190;
                 this.y = (height - this.height) / 2 + Math.sin(this.age / 68) * (height * 0.22);
+                if (this.attack === 38) this.lockAim(this.weakPoint);
                 if (this.attack === 68) {
-                    enemyFire.volley(this.x, this.weakPoint);
+                    enemyFire.volley(this.x, this.weakPoint, this.aimAngle, bossSpread);
+                    this.aimAngle = undefined;
                 }
             }
             this.maintainWing();
@@ -216,17 +246,18 @@ export class Enemy {
             const { pattern } = this.formation;
             const surge = pattern === 'sweep' ? Math.max(0, Math.sin(this.age / 27)) * 3.8 : 0;
             this.y = this.formationY();
-            this.x -= formationProfiles[pattern].speed + surge + Math.min(3, score.count / 200);
+            this.x -= formationProfiles[pattern].speed + surge + Math.min(3, this.spawnScore / 200);
             return;
         }
 
-        let speed = this.ship.speed + Math.min(4, score.count / 150);
+        let speed = this.ship.speed + Math.min(4, this.spawnScore / 150);
 
         if (this.type === 'scout') {
             this.y = this.spawnY + Math.sin(this.age / 12) * 64;
         } else if (this.type === 'interceptor') {
             if (this.age < 65) {
-                const offset = player.y + (player.height - this.height) / 2 - this.y;
+                if (!this.trackedPilot) this.trackedPilot = nearestPilot(this.x, this.targetY);
+                const offset = this.trackedPilot.y + (this.trackedPilot.height - this.height) / 2 - this.y;
                 this.y += Math.max(-3, Math.min(3, offset));
             } else if (this.age >= 85) {
                 speed += 8;
@@ -235,6 +266,19 @@ export class Enemy {
 
         this.y = Math.max(0, Math.min(height - this.height, this.y));
         this.x -= speed;
+        if (this.type === 'cruiser' && this.x < width * 0.8 && this.attack < 36) {
+            this.attack++;
+            if (this.attack === 0) this.lockAim(this.targetY);
+            if (this.attack === 36) {
+                enemyFire.volley(this.x, this.targetY, this.aimAngle, singleShot);
+                this.aimAngle = undefined;
+            }
+        }
+    }
+
+    private lockAim(y: number) {
+        const target = nearestPilot(this.x, y);
+        this.aimAngle = Math.atan2(target.y + target.height / 2 - y, target.x + target.width / 2 - this.x);
     }
 
     private formationY() {
@@ -287,6 +331,23 @@ export class Enemy {
     }
 
     private render() {
+        if (this.aimAngle !== undefined) {
+            const boss = this.type === 'boss';
+            const y = boss ? this.weakPoint : this.targetY;
+            ctx.save();
+            ctx.setLineDash([5, 7]);
+            ctx.strokeStyle = '#ffd084';
+            ctx.globalAlpha = 0.4 + 0.6 * (boss ? (this.attack - 38) / 30 : this.attack / 36);
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            for (const offset of boss ? bossSpread : singleShot) {
+                const angle = this.aimAngle + offset;
+                ctx.moveTo(this.x, y);
+                ctx.lineTo(this.x + Math.cos(angle) * 140, y + Math.sin(angle) * 140);
+            }
+            ctx.stroke();
+            ctx.restore();
+        }
         if (this.type === 'boss') {
             this.renderBoss();
             return;
@@ -303,6 +364,10 @@ export class Enemy {
         if (charging) {
             ctx.fillStyle = '#fff3c2';
             ctx.fillRect(x + 10, y + this.height / 2 - 2, 8, 4);
+            if (!this.formation) {
+                const length = 10 + (this.age - 65) * 1.5;
+                ctx.fillRect(x - length - 2, y + this.height / 2 - 1, length, 2);
+            }
         }
         if (this.type === 'cruiser') {
             for (let i = 0; i < this.ship.hull; i++) {

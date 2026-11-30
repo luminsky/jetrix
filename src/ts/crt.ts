@@ -165,9 +165,11 @@ export class CrtDisplay {
         const gl = this.gl;
         try {
             if (width !== this.textureWidth || height !== this.textureHeight) {
-                this.canvas.width = width;
-                this.canvas.height = height;
-                gl.viewport(0, 0, width, height);
+                // Cap the bloom pass on ultrawide and portrait fields; aim uses normalized coordinates.
+                const scale = Math.min(1, Math.sqrt((1280 * 720) / (width * height)));
+                this.canvas.width = Math.max(1, Math.round(width * scale));
+                this.canvas.height = Math.max(1, Math.round(height * scale));
+                gl.viewport(0, 0, this.canvas.width, this.canvas.height);
                 gl.uniform2f(this.pixel, 1 / width, 1 / height);
                 gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
                 if (gl.getError() !== gl.NO_ERROR) {

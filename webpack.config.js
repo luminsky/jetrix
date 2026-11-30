@@ -76,10 +76,12 @@ module.exports = {
                 {
                     from: absolutePath('src/assets/img'),
                     to: absolutePath('dist/assets/img'),
+                    globOptions: { ignore: ['**/sprites.png', '**/page-bg.png'] },
                 },
                 {
                     from: absolutePath('src/assets/audio'),
                     to: absolutePath('dist/assets/audio'),
+                    globOptions: { ignore: ['**/lasershot.wav', '**/select.wav'] },
                 },
                 {
                     from: absolutePath('src/assets/fonts/Jura-OFL.txt'),

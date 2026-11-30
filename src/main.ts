@@ -1,4 +1,5 @@
 import './style.scss';
+import { boxEntry } from './ts/collision';
 import { Explosions } from './ts/explosions';
 import { Grid, Vignette } from './ts/foreground';
 import { Background } from './ts/background';
@@ -38,7 +39,26 @@ export function fit(n: number) {
     return Math.trunc(n / 10) * 10;
 }
 
+const halos = new Map<string, HTMLCanvasElement>();
 export function glow(colorFrom: string, colorTo: string, x: number, y: number, size = 50) {
+    // Fixed palette halos are reused by pickups, plasma, drones and explosions.
+    if (colorFrom.startsWith('#')) {
+        const key = colorFrom + colorTo;
+        let tile = halos.get(key);
+        if (!tile) {
+            tile = document.createElement('canvas');
+            tile.width = tile.height = 128;
+            const brush = tile.getContext('2d');
+            const gradient = brush.createRadialGradient(64, 64, 0, 64, 64, 64);
+            gradient.addColorStop(0, colorFrom);
+            gradient.addColorStop(1, colorTo);
+            brush.fillStyle = gradient;
+            brush.fillRect(0, 0, 128, 128);
+            halos.set(key, tile);
+        }
+        ctx.drawImage(tile, x - size / 2, y - size / 2, size, size);
+        return;
+    }
     const radial = ctx.createRadialGradient(x, y, 0, x, y, size / 2);
     radial.addColorStop(0, colorFrom);
     radial.addColorStop(1, colorTo);
@@ -314,9 +334,27 @@ export function collideWithCrew(x: number, y: number, w: number, h: number): Rol
     if (inMatch && role === 'host' && overlaps(wingmate)) return 'guest';
 }
 
+export function crewImpact(x: number, y: number, w: number, h: number, dx: number, dy: number) {
+    const entry = (ship: Player) => boxEntry(x, y, dx - (ship.x - ship.previousX), dy - (ship.y - ship.previousY),
+        ship.previousX - w, ship.previousY - h, ship.previousX + ship.width, ship.previousY + ship.height);
+    const hostTime = entry(player);
+    const guestTime = inMatch ? entry(wingmate) : Infinity;
+    const time = Math.min(hostTime, guestTime);
+    if (time === Infinity) return;
+    const ship = guestTime < hostTime ? wingmate : player;
+    const sx = ship.previousX + (ship.x - ship.previousX) * time;
+    const sy = ship.previousY + (ship.y - ship.previousY) * time;
+    const ox = x + dx * time;
+    const oy = y + dy * time;
+    return {
+        x: (Math.max(ox, sx) + Math.min(ox + w, sx + ship.width)) / 2,
+        y: (Math.max(oy, sy) + Math.min(oy + h, sy + ship.height)) / 2,
+    };
+}
+
 function captureWorld() {
     return {
-        ships: [[player.x, player.y], [wingmate.x, wingmate.y]],
+        tick: flightTick, ships: [[player.x, player.y], [wingmate.x, wingmate.y]],
         hull, maxHull, wave, balance, score: score.count, shield: player.upgrades.has('shield'),
         upgrades: upgradeIds.reduce<Record<string, number>>((active, id) => {
             if (player.upgrades.has(id)) active[id] = player.upgrades.remaining(id);
@@ -330,11 +368,32 @@ function captureWorld() {
 
 export type WorldSnapshot = ReturnType<typeof captureWorld>;
 
+let snapshotTick: number | undefined;
+let snapshotReceivedAt = 0;
+let blendDuration = 0;
+
+function snapshotFraction(now: number) {
+    if (!blendDuration || role !== 'guest' || !inMatch || hostPaused || reconnecting || !peerConnected) return 1;
+    return Math.max(0, Math.min(1, (now - snapshotReceivedAt) / blendDuration));
+}
+
 function applyWorld(world: unknown) {
     if (!validWorld(world)) return;
-
-    [player.x, player.y] = world.ships[0];
-    [wingmate.x, wingmate.y] = world.ships[1];
+    if (snapshotTick !== undefined && world.tick !== undefined && world.tick <= snapshotTick) return;
+    const now = performance.now();
+    const fraction = snapshotFraction(now);
+    const elapsedTicks = world.tick - snapshotTick;
+    const smooth = elapsedTicks > 0 && elapsedTicks <= 6 && now - snapshotReceivedAt < 200 && !hostPaused;
+    for (const [index, ship] of [player, wingmate].entries()) {
+        const [x, y] = world.ships[index];
+        ship.previousX = smooth ? ship.previousX + (ship.x - ship.previousX) * fraction : x;
+        ship.previousY = smooth ? ship.previousY + (ship.y - ship.previousY) * fraction : y;
+        ship.x = x;
+        ship.y = y;
+    }
+    snapshotTick = world.tick;
+    snapshotReceivedAt = now;
+    blendDuration = smooth ? elapsedTicks * tick : 0;
     const hudChanged = hull !== world.hull || maxHull !== world.maxHull || wave !== world.wave ||
         balance !== world.balance || remoteShield !== world.shield ||
         upgradeIds.some(id => remoteUpgrades[id] !== world.upgrades[id]);
@@ -345,7 +404,7 @@ function applyWorld(world: unknown) {
     remoteShield = world.shield;
     remoteUpgrades = world.upgrades;
     score.set(world.score);
-    Enemy.applySnapshot(world.enemies);
+    Enemy.applySnapshot(world.enemies, fraction, smooth);
     bullets.applySnapshot(world.bullets);
     nodes.applySnapshot(world.nodes);
     enemyFire.applySnapshot(world.enemyFire);
@@ -475,6 +534,8 @@ function onRoomEvent(event: RoomEvent<unknown>) {
             refreshFlightStatus();
             break;
         case 'resumed':
+            snapshotTick = undefined;
+            blendDuration = 0;
             reconnecting = false;
             hostPaused = event.paused;
             if (event.active && !inMatch && role === 'guest') {
@@ -506,6 +567,7 @@ function onRoomEvent(event: RoomEvent<unknown>) {
             if (inMatch && role === 'guest') applyWorld(event.world);
             break;
         case 'pause':
+            blendDuration = 0;
             hostPaused = event.paused;
             if (hostPaused) render();
             resetFiring();
@@ -720,7 +782,11 @@ function update() {
     }
     if (noticeTime > 0 && --noticeTime === 0) waveNotice.hidden = true;
     collisionCooldown = Math.max(0, collisionCooldown - 1);
-    const contact = Enemy.updateAll();
+    Enemy.moveAll();
+    // A weapon hit resolves before ramming or a breach on the same tick.
+    bullets.update(true);
+    escortDrone.update();
+    const contact = Enemy.resolveContacts();
     const shot = enemyFire.update();
     if ((contact || shot) && collisionCooldown === 0) {
         collisionCooldown = 36;
@@ -752,7 +818,6 @@ function update() {
         }
     }
 
-    escortDrone.update();
     const groups = wave % 3 === 0 ? 4 : Math.min(5 + wave, 12);
     if (spawned < groups && Enemy.trySpawn(wave, spawned)) spawned++;
     if (spawned === groups && Enemy.units.size === 0 && !enemyFire.active && --nextWaveIn === 0) {
@@ -764,11 +829,12 @@ function update() {
 function render() {
     bg.render();
     explosions.renderFlash();
-    Enemy.renderAll();
+    const fraction = snapshotFraction(performance.now());
+    Enemy.renderAll(fraction);
     escortDrone.render();
     const shield = inMatch && role === 'guest' ? remoteShield : player.upgrades.has('shield');
-    player.render(false, shield);
-    if (inMatch) wingmate.render(true, shield);
+    player.render(false, shield, fraction);
+    if (inMatch) wingmate.render(true, shield, fraction);
     nodes.render();
     upgradePickups.render();
     bullets.render();
@@ -786,13 +852,14 @@ function frame(now: number) {
         lag += Math.max(0, Math.min(now - lastFrame, 5 * tick));
         const needsRender = lag >= tick;
         while (lag >= tick) {
-            if (state === 'playing') update();
+            const playing = state === 'playing';
+            if (playing) update();
             bg.update();
             player.animate();
             if (inMatch) wingmate.animate();
             if (role !== 'guest' || !inMatch) {
                 nodes.updateEffects();
-                bullets.update(state === 'playing');
+                if (!playing) bullets.update(false);
                 explosions.update();
             }
             if (inMatch && role === 'host' && state === 'playing' && ++networkTick % 3 === 0) {
@@ -931,6 +998,8 @@ form.addEventListener('submit', event => {
 
 function startRun(name: string) {
     runSerial++;
+    snapshotTick = undefined;
+    blendDuration = 0;
     pilot = name;
     sizeWorldForRun();
     setNetworkStatus('');
@@ -1400,6 +1469,7 @@ export function disposeGame() {
     viewportObserver.disconnect();
     coop.disconnect();
     sounds.dispose();
+    halos.clear();
     panelTransition?.cancel();
     panelResize?.cancel();
     nodePulse?.cancel();

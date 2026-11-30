@@ -1,4 +1,5 @@
-import { ctx, collideWithCrew, player, width, height } from '../main';
+import { retain } from './retain';
+import { ctx, crewImpact, width, height } from '../main';
 
 interface Bolt {
     x: number;
@@ -7,12 +8,14 @@ interface Bolt {
     vy: number;
 }
 
+export const bossSpread = [-0.26, 0, 0.26] as const;
+export const singleShot = [0] as const;
+
 export class EnemyFire {
     private bolts: Bolt[] = [];
 
-    volley(x: number, y: number) {
-        const angle = Math.atan2(player.y + player.height / 2 - y, player.x + player.width / 2 - x);
-        for (const spread of [-0.26, 0, 0.26]) {
+    volley(x: number, y: number, angle: number, offsets: readonly number[]) {
+        for (const spread of offsets) {
             this.bolts.push({
                 x, y, vx: Math.cos(angle + spread) * 9, vy: Math.sin(angle + spread) * 9,
             });
@@ -21,14 +24,15 @@ export class EnemyFire {
 
     update() {
         let hit: { x: number; y: number } | undefined;
-        this.bolts = this.bolts.filter(bolt => {
+        retain(this.bolts, bolt => {
+            const impact = crewImpact(bolt.x - 6, bolt.y - 6, 12, 12, bolt.vx, bolt.vy);
+            if (impact) {
+                hit = impact;
+                return false;
+            }
             bolt.x += bolt.vx;
             bolt.y += bolt.vy;
             if (bolt.x < -10 || bolt.y < -10 || bolt.x > width + 10 || bolt.y > height + 10) return false;
-            if (collideWithCrew(bolt.x - 6, bolt.y - 6, 12, 12)) {
-                hit = { x: bolt.x, y: bolt.y };
-                return false;
-            }
             return true;
         });
         return hit;

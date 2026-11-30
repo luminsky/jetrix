@@ -3,20 +3,20 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createSqliteStore } from './sqlite-store.mjs';
+import { openSqliteStore } from './async-sqlite-store.mjs';
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const database = process.env.JETRIX_DB ?? fileURLToPath(new URL('./data/jetrix.sqlite', import.meta.url));
 const storeModule = process.env.JETRIX_STORE_MODULE;
 const store = storeModule
     ? await (await import(pathToFileURL(resolve(storeModule)).href)).createStore()
-    : createSqliteStore(database);
+    : await openSqliteStore(database);
 const coopEnabled = process.env.COOP_ENABLED !== '0';
 const port = Number(process.env.PORT ?? 4200);
 const host = process.env.HOST ?? '127.0.0.1';
 const mime = {
     '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-    '.png': 'image/png', '.wav': 'audio/wav', '.ttf': 'font/ttf', '.ico': 'image/x-icon',
+    '.png': 'image/png', '.wav': 'audio/wav', '.woff': 'font/woff', '.ttf': 'font/ttf', '.ico': 'image/x-icon',
     '.txt': 'text/plain; charset=utf-8', '.map': 'application/json',
 };
 

@@ -1,3 +1,4 @@
+import { retain } from './retain';
 import { effectRandom } from './effect-random';
 import { ctx, glow, height, width } from '../main';
 import { effects } from './preferences';
@@ -13,6 +14,7 @@ interface Spark {
     size: number;
 }
 
+const maxSparks = 256;
 const fire = ['#641636', '#cc3624', '#ff7026', '#ffbd48', '#fff6b1'];
 
 export class Explosions {
@@ -31,7 +33,9 @@ export class Explosions {
         if (effects.flash) this.flash = Math.max(this.flash, Math.min(0.19, 0.10 * size));
 
         if (!effects.explosions) return;
-        const count = Math.round(38 * size);
+        const count = Math.min(maxSparks, Math.round(38 * size));
+        const excess = this.sparks.length + count - maxSparks;
+        if (excess > 0) this.sparks.splice(0, excess);
         for (let i = 0; i < count; i++) {
             const angle = (i + effectRandom()) * 2 * Math.PI / count;
             const speed = 2 + effectRandom() * 9 * size;
@@ -45,7 +49,7 @@ export class Explosions {
 
     update() {
         this.flash *= 0.73;
-        this.bursts = this.bursts.filter(burst => --burst.life > 0);
+        retain(this.bursts, burst => --burst.life > 0);
         let alive = 0;
         for (const spark of this.sparks) {
             spark.x += spark.vx;
@@ -74,11 +78,14 @@ export class Explosions {
     }
 
     render() {
+        ctx.save();
         for (const burst of this.bursts) {
             const energy = burst.life / 14;
-            glow('rgba(255, 223, 132, ' + energy + ')', 'rgba(255, 65, 0, 0)',
+            ctx.globalAlpha = energy;
+            glow('#ffdf84', '#ff410000',
                 burst.x, burst.y, (80 + (1 - energy) * 105) * burst.size);
         }
+        ctx.restore();
         if (!effects.explosions) return;
         ctx.save();
         for (const burst of this.bursts) {

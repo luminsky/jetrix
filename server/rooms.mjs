@@ -154,11 +154,18 @@ export function attachRooms(server, { publicOrigin, saveResult }) {
                     !Number.isSafeInteger(wave) || wave < 1 || wave > 10000) return;
                 room.finishing = true;
                 let saved = true;
+                let deadline;
                 try {
-                    await saveResult({ id: room.matchId, mode: 'coop', name: names(room).join(' + '), score, wave });
+                    const save = saveResult({ id: room.matchId, mode: 'coop', name: names(room).join(' + '), score, wave });
+                    const timeout = new Promise((_, reject) => {
+                        deadline = setTimeout(() => reject(new Error('Leaderboard save timed out')), 8000);
+                    });
+                    await Promise.race([save, timeout]);
                 } catch (error) {
                     saved = false;
                     console.error('Could not save co-op result', error);
+                } finally {
+                    clearTimeout(deadline);
                 }
                 if (rooms.get(room.code) !== room) return;
                 room.matchId = undefined;

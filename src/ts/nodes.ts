@@ -1,3 +1,4 @@
+import { retain } from './retain';
 import type { Role } from './coop';
 import { ctx, nearestPilot, crewShip, collideWithCrew, glow, height, player, width } from '../main';
 import { drawSprite } from './sprites';
@@ -43,12 +44,12 @@ export class Nodes {
     }
 
     updateEffects() {
-        this.arrivals = this.arrivals.filter(effect => ++effect.age < 23);
+        retain(this.arrivals, effect => ++effect.age < 23);
     }
 
     update() {
         let collected = 0;
-        this.pickups = this.pickups.filter(pickup => {
+        retain(this.pickups, pickup => {
             pickup.age++;
             pickup.x += pickup.vx - 1.1;
             pickup.y += pickup.vy;
