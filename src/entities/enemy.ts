@@ -3,9 +3,9 @@ import type { GameWorld } from '../game/world';
 import { bossSpread, singleShot } from '../systems/enemy-fire';
 import type { Player } from './player';
 import { effects } from '../services/preferences';
-import { drawSprite } from '../render/sprites';
+import { drawSprite, bossSprites } from '../render/sprites';
 import { ctx, glow, height, width } from '../render/canvas';
-import { ships, ShipType, FlightPattern, flightPatterns, formationProfiles } from '../config/enemies';
+import { bossForWave, ships, ShipType, FlightPattern, flightPatterns, formationProfiles } from '../config/enemies';
 
 const bossImpactDuration = 18;
 
@@ -33,7 +33,18 @@ export class EnemyFleet {
         if (--this.spawnIn > 0) return false;
 
         if (wave % 3 === 0 && group === 0) {
-            this.units.add(this.create('boss', (height - ships.boss.height) / 2));
+            const boss = bossForWave(wave);
+            this.units.add(this.create(boss, (height - ships[boss].height) / 2));
+        } else if (group % 4 === 2) {
+            const raiders = ['skimmer', 'lancer', 'orbiter', 'arsenal'] as const;
+            const type = raiders[(wave - 1 + Math.floor(group / 4)) % raiders.length];
+            const y = Math.random() * (height - ships[type].height);
+            this.units.add(this.create(type, y));
+            if (type === 'skimmer') {
+                const partner = this.create(type, height - ships[type].height - y);
+                partner.x += 55;
+                this.units.add(partner);
+            }
         } else if (wave > 1 && group % 4 === 0) {
             this.spawnCruiserEscort();
         } else if ((wave === 1 && group === 3) || (wave > 1 && group % 2 === 1)) {
@@ -95,7 +106,7 @@ export class EnemyFleet {
             const impact = this.world.crewImpact(unit.previousX, unit.previousY, unit.width, unit.height,
                 unit.x - unit.previousX, unit.y - unit.previousY);
             if (impact) {
-                if (unit.type !== 'boss') unit.destroy();
+                if (!unit.isBoss) unit.destroy();
                 hit = impact;
             }
         }
@@ -163,6 +174,10 @@ export class Enemy {
         this.spawnY = y;
         this.y = y;
         if (type === 'boss') this.wing = [-1, 1].map(offset => ({ offset, respawnIn: 0 }));
+    }
+
+    get isBoss() {
+        return this.type in bossSprites;
     }
 
     follow(leader: Enemy, offset: number) {
@@ -243,23 +258,35 @@ export class Enemy {
         if (this.jammed > 0 && --this.jammed % 3 !== 0) return;
         this.age++;
         this.hitFlash = Math.max(0, this.hitFlash - 1);
-        if (this.type === 'boss') {
+        if (this.isBoss) {
             const station = width - this.width - 38;
-            this.x = Math.max(station, this.x - this.ship.speed);
-            if (this.x === station) {
-                this.attack = (this.attack + 1) % 190;
-                this.y = (height - this.height) / 2 + Math.sin(this.age / 68) * (height * 0.22);
-                if (this.attack === 38) this.lockAim(this.weakPoint);
-                if (this.attack === 68) {
-                    this.world.enemyFire.volley(this.x, this.weakPoint, this.aimAngle, bossSpread);
-                    this.aimAngle = undefined;
+            if (this.attack < 0 && this.x > station) {
+                this.x = Math.max(station, this.x - this.ship.speed);
+                return;
+            }
+            this.attack = (this.attack + 1) % 190;
+            const dash = this.type === 'reaper' && this.attack >= 75 && this.attack <= 146 ?
+                Math.sin((this.attack - 75) * Math.PI / 71) : 0;
+            this.x = station - width * 0.38 * dash;
+            this.y = (height - this.height) * (0.5 + 0.34 * Math.sin(this.age / (this.type === 'bastion' ? 110 : 68)));
+            if (this.attack === 38) this.lockAim(this.weakPoint);
+            if (this.attack === 68) {
+                this.world.enemyFire.volley(this.x, this.weakPoint, this.aimAngle, this.volleySpread);
+                this.aimAngle = undefined;
+            }
+            if (this.type === 'bastion' && [90, 112, 134].includes(this.attack)) {
+                this.world.enemyFire.volley(this.x, this.targetY, Math.PI + (this.attack - 112) / 65, bossSpread);
+            }
+            if (this.type === 'boss') {
+                this.maintainWing();
+                if (this.hull <= 4 && this.attack === 124) {
+                    this.world.enemyFire.volley(this.x, this.weakPoint, Math.PI, [-0.42, -0.14, 0.14, 0.42]);
                 }
             }
-            this.maintainWing();
             return;
         }
         if (this.leader && this.world.enemies.units.has(this.leader)) {
-            if (this.leader.type === 'boss') {
+            if (this.leader.isBoss) {
                 this.x = Math.max(this.leader.x - 75, this.x - 9);
                 this.y = this.bossWingY();
             } else {
@@ -273,13 +300,31 @@ export class Enemy {
             const { pattern } = this.formation;
             const surge = pattern === 'sweep' ? Math.max(0, Math.sin(this.age / 27)) * 3.8 : 0;
             this.y = this.formationY();
+            if (pattern === 'braid' && this.age % 96 === (this.formation.slot > 0 ? 66 : 36)) {
+                this.lockAim(this.targetY);
+                this.world.enemyFire.volley(this.x, this.targetY, this.aimAngle, singleShot);
+                this.aimAngle = undefined;
+            }
             this.x -= formationProfiles[pattern].speed + surge + Math.min(3, this.spawnScore / 200);
             return;
         }
 
-        let speed = this.ship.speed + Math.min(4, this.spawnScore / 150);
+        const speed = this.ship.speed + Math.min(4, this.spawnScore / 150);
 
-        if (this.type === 'scout') {
+        if (this.type === 'orbiter' && this.age < 340) {
+            const orbitX = width * (0.65 + 0.16 * Math.cos(this.age / 39));
+            this.x += Math.max(-6, Math.min(6, orbitX - this.x));
+            const orbitY = (height - this.height) * (0.5 + 0.32 * Math.sin(this.age / 39));
+            this.y += Math.max(-5, Math.min(5, orbitY - this.y));
+        } else {
+            this.x -= speed;
+        }
+
+        if (this.type === 'skimmer') {
+            this.y += Math.sin(this.age / 19) * 4;
+        } else if (this.type === 'lancer') {
+            this.y += this.age % 96 < 48 ? 3 : -3;
+        } else if (this.type === 'scout') {
             this.y = this.spawnY + Math.sin(this.age / 12) * 64;
         } else if (this.type === 'interceptor') {
             if (this.age < 65) {
@@ -287,12 +332,19 @@ export class Enemy {
                 const offset = this.trackedPilot.y + (this.trackedPilot.height - this.height) / 2 - this.y;
                 this.y += Math.max(-3, Math.min(3, offset));
             } else if (this.age >= 85) {
-                speed += 8;
+                this.x -= 8;
             }
         }
 
         this.y = Math.max(0, Math.min(height - this.height, this.y));
-        this.x -= speed;
+        if (['arsenal', 'orbiter', 'lancer'].includes(this.type) && this.x < width - this.width) {
+            this.attack = (this.attack + 1) % (this.type === 'arsenal' ? 105 : 80);
+            if (this.attack === 0) this.lockAim(this.targetY);
+            if (this.attack === 36) {
+                this.world.enemyFire.volley(this.x, this.targetY, this.aimAngle, this.volleySpread);
+                this.aimAngle = undefined;
+            }
+        }
         if (this.type === 'cruiser' && this.x < width * 0.8 && this.attack < 36) {
             this.attack++;
             if (this.attack === 0) this.lockAim(this.targetY);
@@ -303,6 +355,11 @@ export class Enemy {
         }
     }
 
+    private get volleySpread(): readonly number[] {
+        if (this.type === 'reaper') return [-0.12, 0.12];
+        return this.isBoss || this.type === 'arsenal' ? bossSpread : singleShot;
+    }
+
     private lockAim(y: number) {
         const target = this.world.nearestPilot(this.x, y);
         this.aimAngle = Math.atan2(target.y + target.height / 2 - y, target.x + target.width / 2 - this.x);
@@ -311,7 +368,9 @@ export class Enemy {
     private formationY() {
         const { pattern, slot, direction } = this.formation;
         let offset: number;
-        if (pattern === 'convoy') {
+        if (pattern === 'braid') {
+            offset = direction * slot * Math.cos(this.age / 34) * 95;
+        } else if (pattern === 'convoy') {
             offset = 82 * Math.sin(this.age / 23 - slot * 0.68);
         } else if (pattern === 'pincer') {
             offset = slot * (89 + Math.cos(this.age / 24) * 51);
@@ -347,7 +406,7 @@ export class Enemy {
     private renderExhaust() {
         const x = this.x + this.width - 4;
         const length = 10 + Math.floor((1 + Math.sin(this.age * 0.49)) * 7);
-        const vents = this.type === 'boss' || this.type === 'cruiser' ? [0.34, 0.66] : [0.5];
+        const vents = this.isBoss || this.type === 'cruiser' ? [0.34, 0.66] : [0.5];
         for (const vent of vents) {
             const y = this.y + this.height * vent;
             ctx.fillStyle = '#551f60';
@@ -359,7 +418,7 @@ export class Enemy {
 
     private render() {
         if (this.aimAngle !== undefined) {
-            const boss = this.type === 'boss';
+            const boss = this.isBoss;
             const y = boss ? this.weakPoint : this.targetY;
             ctx.save();
             ctx.setLineDash([5, 7]);
@@ -367,7 +426,7 @@ export class Enemy {
             ctx.globalAlpha = 0.4 + 0.6 * (boss ? (this.attack - 38) / 30 : this.attack / 36);
             ctx.lineWidth = 2;
             ctx.beginPath();
-            for (const offset of boss ? bossSpread : singleShot) {
+            for (const offset of this.volleySpread) {
                 const angle = this.aimAngle + offset;
                 ctx.moveTo(this.x, y);
                 ctx.lineTo(this.x + Math.cos(angle) * 140, y + Math.sin(angle) * 140);
@@ -375,7 +434,7 @@ export class Enemy {
             ctx.stroke();
             ctx.restore();
         }
-        if (this.type === 'boss') {
+        if (this.isBoss) {
             this.renderBoss();
             return;
         }
@@ -404,7 +463,7 @@ export class Enemy {
     }
 
     private get weakPoint() {
-        return this.y + this.height * (this.hull > 4 ? 0.31 : 0.69);
+        return this.y + this.height * (this.hull > this.ship.hull / 2 ? 0.31 : 0.69);
     }
 
     private renderBoss() {
@@ -414,7 +473,9 @@ export class Enemy {
         const x = this.x + recoil;
         ctx.save();
         if (age < 5) ctx.filter = 'brightness(' + (1.85 - age * 0.15) + ')';
-        drawSprite(ctx, 'boss', Math.round(x), Math.round(this.y), this.width, this.height);
+        const stage = Math.min(3, Math.floor(4 * (1 - this.hull / this.ship.hull)));
+        const sprite = bossSprites[this.type as keyof typeof bossSprites][stage];
+        drawSprite(ctx, sprite, Math.round(x), Math.round(this.y), this.width, this.height);
         ctx.restore();
 
         this.renderBossShield(x + 19);
@@ -448,6 +509,21 @@ export class Enemy {
             ctx.ellipse(x, y, rx, ry, 0, start, end);
         }
         ctx.stroke();
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(0.88, 0.95);
+        ctx.setLineDash([5, 7]);
+        ctx.lineDashOffset = effects.ships ? -this.age * 0.6 : 0;
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = charging ? '#ffc4e9' : '#8eeaff';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rx, ry, 0, start, this.exposed ? gapStart : end);
+        if (this.exposed) {
+            ctx.moveTo(rx * Math.cos(gapEnd), ry * Math.sin(gapEnd));
+            ctx.ellipse(0, 0, rx, ry, 0, gapEnd, end);
+        }
+        ctx.stroke();
+        ctx.restore();
         ctx.shadowBlur = 0;
 
         if (this.exposed) {
@@ -491,11 +567,11 @@ export class Enemy {
     }
 
     get targetY() {
-        return this.type === 'boss' && this.exposed ? this.weakPoint : this.y + this.height / 2;
+        return this.isBoss && this.exposed ? this.weakPoint : this.y + this.height / 2;
     }
 
     hit(y: number, damage = 1) {
-        if (this.type === 'boss') {
+        if (this.isBoss) {
             if (!this.exposed || Math.abs(y - this.weakPoint) > 20) {
                 this.shieldHit = { life: 10, offsetY: y - this.y - this.height / 2 };
                 return false;
@@ -509,7 +585,7 @@ export class Enemy {
             this.destroy();
             if (this.reinforcement) return true;
             this.world.score.up(this.ship.points);
-            const tier = this.type === 'boss' || this.type === 'cruiser' ? this.type : 'standard';
+            const tier = this.isBoss ? 'boss' : this.type === 'cruiser' || this.type === 'arsenal' ? 'cruiser' : 'standard';
             this.world.nodes.drop(this.x + this.width / 2, this.y + this.height / 2, tier);
         }
         return true;
@@ -517,13 +593,13 @@ export class Enemy {
 
     destroy() {
         this.world.enemies.units.delete(this);
-        if (this.type === 'boss') {
+        if (this.isBoss) {
             for (const { guard } of this.wing) {
                 if (guard && this.world.enemies.units.has(guard)) guard.destroy();
             }
         }
         this.world.sounds.play('explosion');
-        this.world.explosions.add(this.x + this.width / 2, this.y + this.height / 2, this.type === 'boss' ? 2.4 : 1);
-        this.world.explosions.shedArmor(this.x + this.width / 2, this.y + this.height / 2, this.type === 'boss' ? 10 : 5, this.type);
+        this.world.explosions.add(this.x + this.width / 2, this.y + this.height / 2, this.isBoss ? 2.4 : 1);
+        this.world.explosions.shedArmor(this.x + this.width / 2, this.y + this.height / 2, this.isBoss ? 10 : 5, this.type);
     }
 }

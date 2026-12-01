@@ -1,3 +1,6 @@
+import { effectRandom } from '../render/effect-random';
+import { drawSprite, playerSprites } from '../render/sprites';
+import { bossForWave } from '../config/enemies';
 import { GuestWorld } from '../net/guest-world';
 import { bindWorkshop } from '../ui/workshop';
 import { bindControls, GameState } from '../input/controls';
@@ -35,7 +38,6 @@ export function startGame() {
     let workshopZoom: Animation | undefined;
     let closingWorkshop = false;
     let lockingMouse = false;
-    let mouseSteering = false;
     const game = new GameWorld(aimTarget, score, sounds, () => inMatch, () => role === 'host');
     const { player, wingmate, nodes, enemyFire, explosions, bullets, upgradePickups, escortDrone } = game;
     const bg = new Background(player);
@@ -192,7 +194,7 @@ export function startGame() {
         hudChanged: updateHud,
         noticeExpired: () => { waveNotice.hidden = true; },
         waveStarted(waveNumber) {
-            waveNotice.textContent = waveNumber % 3 === 0 ? 'Wave ' + waveNumber + ' / Dreadnought inbound' : 'Wave ' + waveNumber;
+            waveNotice.textContent = waveNumber % 3 === 0 ? 'Wave ' + waveNumber + ' / ' + ({ boss: 'Dreadnought', bastion: 'Bastion', reaper: 'Reaper' })[bossForWave(waveNumber)] + ' inbound' : 'Wave ' + waveNumber;
             waveNotice.hidden = false;
         },
         finished: finishFlight,
@@ -524,10 +526,7 @@ export function startGame() {
 
     function render() {
         const shield = inMatch && role === 'guest' ? guestWorld.remoteShield : player.upgrades.has('shield');
-        const ship = inMatch && role === 'guest' ? wingmate : player;
-        const cursor = state === 'playing' && mouseSteering ?
-            { x: aimTarget.x + ship.width / 2, y: aimTarget.y + ship.height / 2 } : undefined;
-        renderScene(game, layers, guestWorld.fraction(performance.now()), inMatch, shield, cursor);
+        renderScene(game, layers, guestWorld.fraction(performance.now()), inMatch, shield);
     }
 
     function advanceFrame() {
@@ -611,7 +610,6 @@ export function startGame() {
         aimTarget.y = ship.y;
         mouseAnchor = undefined;
         lockMouse();
-        mouseSteering = true;
         resetFiring();
         state = 'playing';
         sendHostPause(false);
@@ -680,8 +678,7 @@ export function startGame() {
         const ship = inMatch && role === 'guest' ? wingmate : player;
         const x = point.x * width - ship.width / 2;
         const y = point.y * height - ship.height / 2;
-        mouseSteering = event.pointerType === 'mouse';
-        if (mouseSteering) {
+        if (event.pointerType === 'mouse') {
             // Map both remaining mouse ranges to the full playfield if capture is unavailable.
             const px = Math.max(0, Math.min(1, point.x));
             const py = Math.max(0, Math.min(1, point.y));
@@ -723,6 +720,8 @@ export function startGame() {
 
     function startRun(name: string) {
         runSerial++;
+        player.model = Math.floor(effectRandom() * playerSprites.length);
+        wingmate.model = (player.model + 1 + Math.floor(effectRandom() * 2)) % playerSprites.length;
         guestWorld.resetClock();
         pilot = name;
         sizeWorldForRun();
@@ -824,6 +823,10 @@ export function startGame() {
         if (view === 'leaderboard') renderRecords();
         if (view === 'upgrade') {
             renderWorkshop();
+            const portrait = workshop.querySelector<HTMLCanvasElement>('.workshop-sprite');
+            const brush = portrait.getContext('2d');
+            brush.clearRect(0, 0, portrait.width, portrait.height);
+            drawSprite(brush, playerSprites[player.model], 0, 0, portrait.width, portrait.height);
             if (!reducedMenuMotion.matches) {
                 const sprite = workshop.querySelector<HTMLElement>('.workshop-sprite');
                 const target = sprite.getBoundingClientRect();

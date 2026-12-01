@@ -1,5 +1,5 @@
 import type { WorldSnapshot } from './capture-world';
-import { isShipType, isFlightPattern } from '../config/enemies';
+import { ships as enemySpecs, isShipType, isFlightPattern } from '../config/enemies';
 import { timedIds, upgradeIds } from '../systems/upgrades';
 
 type RecordValue = Record<string, unknown>;
@@ -43,7 +43,7 @@ function impact(value: unknown, duration: number) {
 
 function enemy(value: unknown) {
     return point(value) && optional(value.id, id => count(id, 1)) && isShipType(value.type) && count(value.age) && between(value.attack, -1, 189) &&
-        between(value.hull, 1, 8) && between(value.hitFlash, 0, 5) && between(value.jammed, 0, 42) &&
+        between(value.hull, 1, enemySpecs[value.type].hull) && between(value.hitFlash, 0, 5) && between(value.jammed, 0, 42) &&
         optional(value.aimAngle, angle => between(angle, -Math.PI, Math.PI)) &&
         optional(value.bossImpact, hit => impact(hit, 18)) && optional(value.shieldHit, hit => impact(hit, 10)) &&
         optional(value.formation, f => record(f) && isFlightPattern(f.pattern) &&
@@ -89,6 +89,8 @@ export function validWorld(value: unknown): value is WorldSnapshot {
             ids.add(unit.id);
         }
     }
+    if (value.models !== undefined && !(Array.isArray(value.models) && value.models.length === 2 &&
+        value.models[0] !== value.models[1] && value.models.every(model => count(model) && between(model, 0, 2)))) return false;
     return Array.isArray(ships) && ships.length === 2 &&
         ships.every(ship => Array.isArray(ship) && ship.length === 2 && ship.every(coordinate)) &&
         count(value.maxHull, 1) && between(value.maxHull, 1, 4) && count(value.hull) &&

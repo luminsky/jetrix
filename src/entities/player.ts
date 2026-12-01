@@ -7,7 +7,7 @@ import { Beam, Point } from '../systems/bullets';
 import { Enemy } from './enemy';
 import { Upgrades } from '../systems/upgrades';
 import { effects } from '../services/preferences';
-import { drawSprite } from '../render/sprites';
+import { drawSprite, playerSprites } from '../render/sprites';
 
 const exhaustFrames = [
     { sprite: 'flameA', width: 20, height: 11 },
@@ -25,6 +25,7 @@ export class Player {
     height: number;
     gun: Weapon = 'laser';
     private animationAge = 0;
+    model = 0;
     speed = 250;
 
     constructor(private readonly world: Pick<GameWorld, 'bullets' | 'sounds' | 'enemies'>, initialX: number, initialY: number, readonly upgrades = new Upgrades()) {
@@ -133,7 +134,7 @@ export class Player {
             flame.width, flame.height);
         ctx.globalAlpha = 1;
         if (partner) ctx.filter = 'hue-rotate(100deg)';
-        drawSprite(ctx, 'player', this.x, this.y, this.width, this.height);
+        drawSprite(ctx, playerSprites[this.model], this.x, this.y, this.width, this.height);
         if (partner) ctx.filter = 'none';
         if (effects.ships && this.animationAge % 50 < 21) {
             ctx.fillStyle = '#a4e9ff';

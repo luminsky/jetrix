@@ -1,90 +1,16 @@
 import { effectRandom } from './effect-random';
 import { ctx, height, width } from '../render/canvas';
 import { effects } from '../services/preferences';
-import { drawSprite } from './sprites';
+import { drawSprite, Sprite } from './sprites';
 
-const planetColors = [
-    ['#72bfd2', '#355681', '#112542'],
-    ['#e5a277', '#90536a', '#382138'],
-    ['#9bd59d', '#4c786c', '#203742'],
-    ['#b6a0df', '#584d81', '#201f43'],
-];
-
-const starColors = ['#afd8ff', '#ffc394', '#edb1dc'];
+const planets = ['planet0', 'planet1', 'planet2', 'planet3', 'planet4', 'planet5'] as const;
+const brightStars = ['star11', 'star12', 'star13', 'star14', 'star15', 'star16'] as const;
 
 function texture(size: number, paint: (context: CanvasRenderingContext2D) => void) {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = size;
     paint(canvas.getContext('2d'));
     return canvas;
-}
-
-function makePlanet(colors: string[], variant: number) {
-    return texture(80, context => {
-        const [light, middle, dark] = colors;
-        const ringed = variant === 1 || variant === 3;
-        const drawRing = (front: boolean) => {
-            const start = front ? 0 : Math.PI;
-            const end = start + Math.PI;
-            context.lineWidth = 2.6;
-            context.strokeStyle = front ? light + 'c9' : middle + 'e5';
-            context.beginPath();
-            context.ellipse(40, 42, 38, 12, -0.37, start, end);
-            context.stroke();
-            context.lineWidth = 1;
-            context.strokeStyle = front ? light + '85' : middle + '99';
-            context.beginPath();
-            context.ellipse(40, 42, 34, 9, -0.37, start, end);
-            context.stroke();
-        };
-        if (ringed) drawRing(false);
-        context.save();
-        context.beginPath();
-        context.arc(40, 40, 27, 0, Math.PI * 2);
-        context.clip();
-        const shade = context.createRadialGradient(29, 26, 1, 37, 36, 35);
-        shade.addColorStop(0, light);
-        shade.addColorStop(0.52, middle);
-        shade.addColorStop(1, dark);
-        context.fillStyle = shade;
-        context.fillRect(0, 0, 80, 80);
-        context.translate(40, 40);
-        context.rotate(-0.27);
-        if (variant !== 2) {
-            for (let band = -3; band <= 3; band++) {
-                context.fillStyle = band % 2 ? light : dark;
-                context.globalAlpha = 0.18 + Math.abs(band) * 0.035;
-                context.fillRect(-44, 5 + band * 6, 88, 2 + Math.abs(band % 3));
-            }
-        } else {
-            context.fillStyle = dark;
-            context.globalAlpha = 0.32;
-            for (const [x, y, r] of [[-9, -12, 6], [6, 3, 10], [-12, 11, 4], [16, -7, 3]]) {
-                context.beginPath();
-                context.ellipse(x, y, r, r * 0.63, 0.3, 0, Math.PI * 2);
-                context.fill();
-            }
-        }
-        context.restore();
-        if (ringed) drawRing(true);
-    });
-}
-
-function makeStar(color: string) {
-    return texture(64, context => {
-        const halo = context.createRadialGradient(32, 32, 0, 32, 32, 31);
-        halo.addColorStop(0, color);
-        halo.addColorStop(0.11, color + 'dd');
-        halo.addColorStop(0.39, color + '41');
-        halo.addColorStop(1, color + '00');
-        context.fillStyle = halo;
-        context.fillRect(0, 0, 64, 64);
-        context.fillStyle = color + '9d';
-        context.fillRect(30, 18, 4, 28);
-        context.fillRect(20, 31, 24, 2);
-        context.fillStyle = '#fff2e8';
-        context.fillRect(29, 29, 6, 6);
-    });
 }
 
 function makeCloud(color: string, variant: number) {
@@ -104,7 +30,7 @@ function makeCloud(color: string, variant: number) {
 }
 
 interface CelestialBody {
-    texture: HTMLCanvasElement;
+    sprite: Sprite;
     x: number;
     y: number;
     size: number;
@@ -112,11 +38,9 @@ interface CelestialBody {
     star: boolean;
 }
 
-const rockSprites = ['rockA', 'rockB', 'rockC'] as const;
+const rockSprites = ['asteroid0', 'asteroid1', 'asteroid2', 'asteroid3', 'asteroid4', 'asteroid5', 'asteroid6', 'asteroid7'] as const;
 
 export class SpaceScenery {
-    private planets = planetColors.map(makePlanet);
-    private stars = starColors.map(makeStar);
     private clouds = ['#705db6', '#509a9e', '#925a84'].map(makeCloud);
     private bodies: CelestialBody[] = [];
     private bodyCountdown = 0;
@@ -150,7 +74,7 @@ export class SpaceScenery {
 
         for (let i = this.bodies.length - 1; i >= 0; i--) {
             const body = this.bodies[i];
-            body.x -= 0.44 + body.depth * 1.12;
+            body.x -= body.depth;
             if (body.x + body.size / 2 <= -70) this.bodies.splice(i, 1);
         }
         if (--this.bodyCountdown <= 0) this.newSector(false);
@@ -161,16 +85,18 @@ export class SpaceScenery {
         const count = roll < 0.26 ? 0 : roll < 0.65 ? 1 : roll < 0.94 ? 2 : 3;
         for (let i = 0; i < count && this.bodies.length < 3; i++) {
             const star = effectRandom() < 0.37;
-            const variants = star ? this.stars : this.planets;
-            const depth = 0.2 + effectRandom() * 0.75;
-            const size = (star ? 32 : 67) + depth * (star ? 57 : 164);
+            const variants = star ? brightStars : planets;
+            const distanceVariation = effectRandom();
+            const depth = star ? 0.06 + distanceVariation * 0.08 : 0.18 + distanceVariation * 0.24;
+            const size = star ? 12 + distanceVariation * 24 : 54 + distanceVariation * 91;
             this.bodies.push({
-                texture: variants[Math.floor(effectRandom() * variants.length)],
+                sprite: variants[Math.floor(effectRandom() * variants.length)],
                 x: initial ? width * (i + 1) / (count + 1) : width + size + 115 * i,
                 y: height * (0.14 + effectRandom() * 0.72),
                 size, depth, star,
             });
         }
+        this.bodies.sort((far, near) => far.depth - near.depth);
         this.bodyCountdown = 900 + Math.round(effectRandom() * 660);
     }
 
@@ -193,9 +119,10 @@ export class SpaceScenery {
                 const x = body.x + offsetX * body.depth * 0.56;
                 const y = body.y + offsetY * body.depth * 0.56;
                 if (x - body.size / 2 > width || x + body.size / 2 < 0) continue;
-                ctx.globalAlpha = 0.36 + body.depth * 0.25 + (body.star ? Math.sin(age / 25) * 0.075 : 0);
-                ctx.drawImage(body.texture, Math.round(x - body.size / 2), Math.round(y - body.size / 2),
-                    Math.round(body.size), Math.round(body.size));
+                ctx.globalAlpha = 0.29 + body.depth * 0.36 + (body.star ? Math.sin(age / 25) * 0.075 : 0);
+                const bodyHeight = body.sprite === 'planet3' ? body.size * 0.65 : body.size;
+                drawSprite(ctx, body.sprite, Math.round(x - body.size / 2), Math.round(y - bodyHeight / 2),
+                    Math.round(body.size), Math.round(bodyHeight));
             }
         }
         if (effects.debris) {

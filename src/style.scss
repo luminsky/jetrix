@@ -484,7 +484,7 @@ button {
 .workshop-sprite {
     width: 100%;
     aspect-ratio: 46 / 31;
-    background: url('./assets/img/jetrix-atlas.png') top left / 417.3913% 619.3548% no-repeat;
+    display: block;
     image-rendering: pixelated;
     filter: drop-shadow(0 0 12px #52b6e44a);
 }

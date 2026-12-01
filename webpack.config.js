@@ -76,7 +76,7 @@ module.exports = {
                 {
                     from: absolutePath('src/assets/img'),
                     to: absolutePath('dist/assets/img'),
-                    globOptions: { ignore: ['**/sprites.png', '**/page-bg.png'] },
+                    globOptions: { ignore: ['**/atlas_v01.png', '**/atlas_v02.png', '**/page-bg.png'] },
                 },
                 {
                     from: absolutePath('src/assets/audio'),

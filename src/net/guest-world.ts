@@ -42,6 +42,7 @@ export class GuestWorld {
             const [x, y] = world.ships[index];
             ship.previousX = smooth ? ship.previousX + (ship.x - ship.previousX) * fraction : x;
             ship.previousY = smooth ? ship.previousY + (ship.y - ship.previousY) * fraction : y;
+            if (world.models) ship.model = world.models[index];
             ship.x = x;
             ship.y = y;
         }
