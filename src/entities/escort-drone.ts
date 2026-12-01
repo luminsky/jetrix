@@ -1,7 +1,10 @@
-import { ctx, glow, height, player, width } from '../main';
+import type { GameWorld } from '../game/world';
+import { ctx, glow, height, width } from '../render/canvas';
 import { Enemy } from './enemy';
 
 export class EscortDrone {
+    constructor(private readonly world: Pick<GameWorld, 'player' | 'enemies'>) {}
+
     private active = false;
     private x = 0;
     private y = 0;
@@ -18,14 +21,14 @@ export class EscortDrone {
     }
 
     update() {
-        if (!player.upgrades.has('drone')) {
+        if (!this.world.player.upgrades.has('drone')) {
             if (this.active) this.reset();
             return;
         }
         if (!this.active) {
             this.active = true;
-            this.x = Math.max(12, player.x - 45);
-            this.y = player.y + player.height / 2;
+            this.x = Math.max(12, this.world.player.x - 45);
+            this.y = this.world.player.y + this.world.player.height / 2;
             this.fireIn = 18;
         }
         if (--this.maneuverIn <= 0) {
@@ -34,8 +37,8 @@ export class EscortDrone {
             this.maneuverIn = 38 + Math.floor(Math.random() * 48);
         }
 
-        const targetX = Math.max(12, Math.min(width - 12, player.x - this.offsetX));
-        const targetY = Math.max(12, Math.min(height - 12, player.y + player.height / 2 + this.offsetY));
+        const targetX = Math.max(12, Math.min(width - 12, this.world.player.x - this.offsetX));
+        const targetY = Math.max(12, Math.min(height - 12, this.world.player.y + this.world.player.height / 2 + this.offsetY));
         this.x += (targetX - this.x) * 0.095;
         this.y += (targetY - this.y) * 0.075;
 
@@ -44,7 +47,7 @@ export class EscortDrone {
 
         let target: Enemy | undefined;
         let distance = 430 ** 2;
-        for (const enemy of Enemy.units) {
+        for (const enemy of this.world.enemies.units) {
             const dx = enemy.x - this.x;
             const dy = enemy.targetY - this.y;
             const gap = dx * dx + dy * dy;

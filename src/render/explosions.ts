@@ -1,7 +1,7 @@
-import { retain } from './retain';
+import { retain } from '../game/retain';
 import { effectRandom } from './effect-random';
-import { ctx, glow, height, width } from '../main';
-import { effects } from './preferences';
+import { ctx, glow, height, width } from '../render/canvas';
+import { effects } from '../services/preferences';
 import { drawSprite } from './sprites';
 
 interface Spark {

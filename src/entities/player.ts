@@ -1,23 +1,18 @@
-import { bullets, ctx, height, mouseX, mouseY, sounds, width } from '../main';
-import { Beam, Point } from './bullets';
+import type { GameWorld } from '../game/world';
+import { ctx, height, width } from '../render/canvas';
+import { advancePilot } from '../physics/flight';
+import { Weapon } from '../config/weapons';
+import { Beam, Point } from '../systems/bullets';
 import { Enemy } from './enemy';
-import { Upgrades } from './upgrades';
-import { effects } from './preferences';
-import { drawSprite } from './sprites';
+import { Upgrades } from '../systems/upgrades';
+import { effects } from '../services/preferences';
+import { drawSprite } from '../render/sprites';
 
 const exhaustFrames = [
     { sprite: 'flameA', width: 20, height: 11 },
     { sprite: 'flameB', width: 27, height: 13 },
     { sprite: 'flameC', width: 36, height: 14 },
 ] as const;
-
-export const weapons = {
-    laser: { name: 'Laser', cooldown: 140 },
-    plasma: { name: 'Plasma', cooldown: 365 },
-    tesla: { name: 'Tesla', cooldown: 490 },
-};
-
-export type Weapon = keyof typeof weapons;
 
 export class Player {
     x = 0;
@@ -30,22 +25,17 @@ export class Player {
     private animationAge = 0;
     speed = 250;
 
-    constructor(readonly upgrades = new Upgrades()) {
+    constructor(private readonly world: Pick<GameWorld, 'bullets' | 'sounds' | 'enemies'>, initialX: number, initialY: number, readonly upgrades = new Upgrades()) {
         this.width = 100;
         this.height = 70;
-        this.x = mouseX;
-        this.y = mouseY;
+        this.x = initialX;
+        this.y = initialY;
     }
 
-    update(targetX = mouseX, targetY = mouseY) {
+    update(targetX: number, targetY: number) {
         this.previousX = this.x;
         this.previousY = this.y;
-        const dx = Math.max(0, Math.min(width - this.width, targetX)) - this.x;
-        const dy = Math.max(0, Math.min(height - this.height, targetY)) - this.y;
-        const distance = Math.hypot(dx, dy);
-        const fraction = distance > this.speed ? this.speed / distance : 1;
-        this.x += dx * fraction;
-        this.y += dy * fraction;
+        advancePilot(this, targetX, targetY, width, height);
     }
 
     makeShot() {
@@ -54,7 +44,7 @@ export class Player {
             const angles = this.upgrades.has('triplePlasma') ? [-0.23, 0, 0.23] :
                 this.upgrades.has('doublePlasma') ? [-0.15, 0.15] : [0];
             for (const angle of angles) {
-                bullets.launchPlasma(this.x + this.width, center, angle, this.upgrades.has('plasmaBlast'));
+                this.world.bullets.launchPlasma(this.x + this.width, center, angle, this.upgrades.has('plasmaBlast'));
             }
         } else if (this.gun === 'tesla') {
             this.fireTesla({ x: this.x + this.width, y: center });
@@ -64,7 +54,7 @@ export class Player {
         } else {
             this.fireBeam(center);
         }
-        sounds.play(this.gun);
+        this.world.sounds.play(this.gun);
     }
 
     private fireBeam(y: number) {
@@ -73,7 +63,7 @@ export class Player {
         let first: Enemy | undefined;
         let second: Enemy | undefined;
         const piercing = this.upgrades.has('piercing');
-        for (const unit of Enemy.units) {
+        for (const unit of this.world.enemies.units) {
             if (y < unit.y || y >= unit.y + unit.height || x >= unit.x + unit.width) continue;
             if (!first || unit.x < first.x) {
                 second = first;
@@ -84,12 +74,12 @@ export class Player {
         }
         if (first) {
             if (!first.hit(y) || !piercing) bullet.end = Math.max(x, first.x);
-            else if (second && Enemy.units.has(second)) {
+            else if (second && this.world.enemies.units.has(second)) {
                 second.hit(y);
                 bullet.end = Math.max(x, second.x);
             }
         }
-        bullets.add(bullet);
+        this.world.bullets.add(bullet);
     }
 
     private fireTesla(origin: Point) {
@@ -100,7 +90,7 @@ export class Player {
             const range = i === 0 ? 430 : relay ? 290 : 210;
             let distance = range;
             let target: Enemy | undefined;
-            for (const unit of Enemy.units) {
+            for (const unit of this.world.enemies.units) {
                 if (struck.has(unit) || (i === 0 && unit.x + unit.width < origin.x)) continue;
                 const gap = Math.hypot(unit.x - origin.x, unit.targetY - origin.y);
                 if (gap < distance) {
@@ -109,11 +99,11 @@ export class Player {
                 }
             }
             if (!target) {
-                if (i === 0) bullets.discharge(origin, { x: origin.x + 90, y: origin.y - 12 });
+                if (i === 0) this.world.bullets.discharge(origin, { x: origin.x + 90, y: origin.y - 12 });
                 break;
             }
             const endpoint = { x: target.x, y: target.targetY };
-            bullets.discharge(origin, endpoint);
+            this.world.bullets.discharge(origin, endpoint);
             struck.add(target);
             if (!target.hit(endpoint.y)) break;
             if (this.upgrades.has('teslaStun')) target.jam();

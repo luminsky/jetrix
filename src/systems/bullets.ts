@@ -1,9 +1,10 @@
-import { retain } from './retain';
-import { boxEntry } from './collision';
-import { effectRandom } from './effect-random';
-import { ctx, glow, height, width } from '../main';
-import { Enemy } from './enemy';
-import { drawSprite } from './sprites';
+import type { GameWorld } from '../game/world';
+import { retain } from '../game/retain';
+import { boxEntry } from '../physics/collision';
+import { effectRandom } from '../render/effect-random';
+import { ctx, glow, height, width } from '../render/canvas';
+import { Enemy } from '../entities/enemy';
+import { drawSprite } from '../render/sprites';
 
 export interface Beam {
     x: number;
@@ -26,6 +27,8 @@ interface PlasmaShot extends Point {
 }
 
 export class Bullets {
+    constructor(private readonly world: Pick<GameWorld, 'enemies'>) {}
+
     private beams: Beam[] = [];
     private plasma: PlasmaShot[] = [];
     private bursts: (Point & { life: number })[] = [];
@@ -71,7 +74,7 @@ export class Bullets {
         retain(this.plasma, shot => {
             let target: Enemy | undefined;
             let impactTime = Infinity;
-            for (const unit of Enemy.units) {
+            for (const unit of this.world.enemies.units) {
                 const entry = this.plasmaEntry(shot, unit);
                 if (entry < impactTime) {
                     impactTime = entry;
@@ -103,7 +106,7 @@ export class Bullets {
 
     private plasmaBurst(x: number, y: number, directTarget: Enemy) {
         this.bursts.push({ x, y, life: 16 });
-        for (const unit of Enemy.units) {
+        for (const unit of this.world.enemies.units) {
             if (unit === directTarget) continue;
             const closestX = Math.max(unit.x, Math.min(unit.x + unit.width, x));
             const closestY = Math.max(unit.y, Math.min(unit.y + unit.height, y));

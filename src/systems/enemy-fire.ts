@@ -1,5 +1,6 @@
-import { retain } from './retain';
-import { ctx, crewImpact, width, height } from '../main';
+import type { GameWorld } from '../game/world';
+import { retain } from '../game/retain';
+import { ctx, width, height } from '../render/canvas';
 
 interface Bolt {
     x: number;
@@ -12,6 +13,8 @@ export const bossSpread = [-0.26, 0, 0.26] as const;
 export const singleShot = [0] as const;
 
 export class EnemyFire {
+    constructor(private readonly world: Pick<GameWorld, 'crewImpact'>) {}
+
     private bolts: Bolt[] = [];
 
     volley(x: number, y: number, angle: number, offsets: readonly number[]) {
@@ -25,7 +28,7 @@ export class EnemyFire {
     update() {
         let hit: { x: number; y: number } | undefined;
         retain(this.bolts, bolt => {
-            const impact = crewImpact(bolt.x - 6, bolt.y - 6, 12, 12, bolt.vx, bolt.vy);
+            const impact = this.world.crewImpact(bolt.x - 6, bolt.y - 6, 12, 12, bolt.vx, bolt.vy);
             if (impact) {
                 hit = impact;
                 return false;

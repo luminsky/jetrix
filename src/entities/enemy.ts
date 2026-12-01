@@ -1,43 +1,133 @@
-import { bossSpread, singleShot } from './enemy-fire';
+import type { GameWorld } from '../game/world';
+import { bossSpread, singleShot } from '../systems/enemy-fire';
 import type { Player } from './player';
-import { effects } from './preferences';
-import { drawSprite } from './sprites';
-import { ctx, enemyFire, explosions, glow, height, nodes, crewImpact, nearestPilot, score, sounds, width } from '../main';
-
-const ships = {
-    fighter: { width: 100, height: 70, speed: 5, hull: 1, points: 10 },
-    scout: { width: 70, height: 42, speed: 7, hull: 1, points: 20 },
-    interceptor: { width: 84, height: 48, speed: 4, hull: 1, points: 30 },
-    escort: { width: 65, height: 52, speed: 6, hull: 1, points: 15 },
-    boss: { width: 196, height: 168, speed: 5, hull: 8, points: 200 },
-    cruiser: { width: 120, height: 72, speed: 3, hull: 3, points: 45 },
-};
-
-type ShipType = keyof typeof ships;
+import { effects } from '../services/preferences';
+import { drawSprite } from '../render/sprites';
+import { ctx, glow, height, width } from '../render/canvas';
+import { ships, ShipType, FlightPattern, flightPatterns, formationProfiles } from '../config/enemies';
 
 const bossImpactDuration = 18;
-type FlightPattern = 'convoy' | 'pincer' | 'sweep';
-const flightPatterns: FlightPattern[] = ['convoy', 'pincer', 'sweep'];
-const formationProfiles = {
-    convoy: { type: 'scout', speed: 6.1, slots: [-1, 0, 1] },
-    pincer: { type: 'fighter', speed: 5.4, slots: [-1, 1] },
-    sweep: { type: 'interceptor', speed: 5.1, slots: [-1, 0, 1] },
-} as const;
 
-export function isShipType(value: unknown): value is ShipType {
-    return typeof value === 'string' && Object.prototype.hasOwnProperty.call(ships, value);
-}
+type EnemyWorld = Pick<GameWorld, 'enemyFire' | 'explosions' | 'nodes' | 'crewImpact' | 'nearestPilot' | 'score' | 'sounds' | 'enemies'>;
 
-export function isFlightPattern(value: unknown): value is FlightPattern {
-    return flightPatterns.some(pattern => pattern === value);
+export class EnemyFleet {
+    readonly units = new Set<Enemy>();
+    private spawnIn = 35;
+    private nextId = 1;
+    private remoteUnits = new Map<number, Enemy>();
+
+    constructor(private world: EnemyWorld) {}
+
+    create(type: ShipType, y: number, id = this.nextId++) {
+        return new Enemy(this.world, type, y, id);
+    }
+
+    reset() {
+        this.units.clear();
+        this.remoteUnits.clear();
+        this.spawnIn = 35;
+    }
+
+    trySpawn(wave: number, group: number) {
+        if (--this.spawnIn > 0) return false;
+
+        if (wave % 3 === 0 && group === 0) {
+            this.units.add(this.create('boss', (height - ships.boss.height) / 2));
+        } else if (wave > 1 && group % 4 === 0) {
+            this.spawnCruiserEscort();
+        } else if ((wave === 1 && group === 3) || (wave > 1 && group % 2 === 1)) {
+            this.spawnFlightPattern(wave === 1 ? 'convoy' :
+                flightPatterns[(wave + Math.floor(group / 2)) % flightPatterns.length]);
+        } else {
+            const roll = Math.random();
+            const type = wave > 1 && roll < 0.21 ? 'cruiser' :
+                roll < 0.42 && (wave > 1 || group >= 2) ? 'interceptor' :
+                roll < 0.7 ? 'scout' : 'fighter';
+            this.units.add(this.create(type, Math.random() * (height - ships[type].height)));
+        }
+
+        this.spawnIn = Math.max(32, 83 - wave * 4) + Math.random() * 18;
+        return true;
+    }
+
+    private spawnCruiserEscort() {
+        const y = 100 + Math.random() * (height - 272);
+        const cruiser = this.create('cruiser', y);
+        cruiser.x += 106;
+        this.units.add(cruiser);
+        for (const offset of [-54, 54]) {
+            const escort = this.create('escort', y + offset);
+            escort.follow(cruiser, offset);
+            this.units.add(escort);
+        }
+    }
+
+    private spawnFlightPattern(pattern: FlightPattern) {
+        const { type, slots } = formationProfiles[pattern];
+        const center = height * (0.36 + Math.random() * 0.28);
+        const direction = Math.random() < 0.5 ? -1 : 1;
+        for (const slot of slots) {
+            const unit = this.create(type, center - ships[type].height / 2);
+            unit.joinFormation(pattern, slot, direction);
+            if (pattern === 'convoy') unit.x += (slot + 1) * 86;
+            if (pattern === 'sweep') unit.x += Math.abs(slot) * 95;
+            this.units.add(unit);
+        }
+    }
+
+    moveAll() {
+        for (const unit of this.units) {
+            unit.previousX = unit.x;
+            unit.previousY = unit.y;
+            unit.update();
+        }
+    }
+
+    resolveContacts() {
+        let hit: { x: number; y: number } | undefined;
+        for (const unit of this.units) {
+            if (unit.x + unit.width <= 0) {
+                this.units.delete(unit);
+                hit = hit || { x: 0, y: unit.y + unit.height / 2 };
+                continue;
+            }
+            const impact = this.world.crewImpact(unit.previousX, unit.previousY, unit.width, unit.height,
+                unit.x - unit.previousX, unit.y - unit.previousY);
+            if (impact) {
+                if (unit.type !== 'boss') unit.destroy();
+                hit = impact;
+            }
+        }
+        return hit;
+    }
+
+    snapshot() {
+        return Array.from(this.units, unit => unit.snapshot());
+    }
+
+    applySnapshot(snapshot: ReturnType<EnemyFleet['snapshot']>, fraction = 1, smooth = false) {
+        this.units.clear();
+        for (const data of snapshot) {
+            const existing = this.remoteUnits.get(data.id);
+            const unit = existing?.type === data.type ? existing : this.create(data.type, data.y, data.id);
+            const blend = smooth && unit === existing;
+            unit.applySnapshot(data, fraction, blend);
+            this.units.add(unit);
+            if (data.id !== undefined) this.remoteUnits.set(data.id, unit);
+        }
+        for (const [id, unit] of this.remoteUnits) {
+            if (!this.units.has(unit)) this.remoteUnits.delete(id);
+        }
+    }
+
+    renderAll(fraction = 1) {
+        for (const unit of this.units) {
+            unit.draw(fraction);
+        }
+    }
 }
 
 export class Enemy {
-    static units = new Set<Enemy>();
-    static spawnIn = 35;
-    private static nextId = 1;
-    private static remoteUnits = new Map<number, Enemy>();
-
     x = width;
     previousX = width;
     previousY: number;
@@ -49,7 +139,7 @@ export class Enemy {
     private attack = -1;
     private aimAngle?: number;
     private trackedPilot?: Player;
-    private readonly spawnScore = score.count;
+    private readonly spawnScore = this.world.score.count;
     private jammed = 0;
     private leader?: Enemy;
     private reinforcement = false;
@@ -62,7 +152,7 @@ export class Enemy {
     private spawnY: number;
     private ship: typeof ships[ShipType];
 
-    constructor(private type: ShipType, y: number, private readonly id = Enemy.nextId++) {
+    constructor(private world: EnemyWorld, readonly type: ShipType, y: number, private readonly id: number) {
         this.ship = ships[type];
         this.width = this.ship.width;
         this.height = this.ship.height;
@@ -73,144 +163,61 @@ export class Enemy {
         if (type === 'boss') this.wing = [-1, 1].map(offset => ({ offset, respawnIn: 0 }));
     }
 
-    static reset() {
-        this.units.clear();
-        this.remoteUnits.clear();
-        this.spawnIn = 35;
+    follow(leader: Enemy, offset: number) {
+        this.leader = leader;
+        this.formationOffset = offset;
     }
 
-    static trySpawn(wave: number, group: number) {
-        if (--this.spawnIn > 0) return false;
+    joinFormation(pattern: FlightPattern, slot: number, direction: number) {
+        this.formation = { pattern, slot, direction };
+        this.y = this.formationY();
+    }
 
-        if (wave % 3 === 0 && group === 0) {
-            this.units.add(new Enemy('boss', (height - ships.boss.height) / 2));
-        } else if (wave > 1 && group % 4 === 0) {
-            this.spawnCruiserEscort();
-        } else if ((wave === 1 && group === 3) || (wave > 1 && group % 2 === 1)) {
-            this.spawnFlightPattern(wave === 1 ? 'convoy' :
-                flightPatterns[(wave + Math.floor(group / 2)) % flightPatterns.length]);
-        } else {
-            const roll = Math.random();
-            const type = wave > 1 && roll < 0.21 ? 'cruiser' :
-                roll < 0.42 && (wave > 1 || group >= 2) ? 'interceptor' :
-                roll < 0.7 ? 'scout' : 'fighter';
-            this.units.add(new Enemy(type, Math.random() * (height - ships[type].height)));
+    snapshot() {
+        return {
+            id: this.id, type: this.type, x: this.x, y: this.y, age: this.age, attack: this.attack,
+            aimAngle: this.aimAngle, hull: this.hull, hitFlash: this.hitFlash, jammed: this.jammed,
+            bossImpact: this.bossImpact, shieldHit: this.shieldHit, formation: this.formation,
+        };
+    }
+
+    applySnapshot(data: ReturnType<Enemy['snapshot']>, fraction: number, blend: boolean) {
+        this.previousX = blend ? this.previousX + (this.x - this.previousX) * fraction : data.x;
+        this.previousY = blend ? this.previousY + (this.y - this.previousY) * fraction : data.y;
+        this.x = data.x;
+        this.y = data.y;
+        this.age = data.age;
+        this.attack = data.attack;
+        this.aimAngle = data.aimAngle;
+        this.hull = data.hull;
+        this.hitFlash = data.hitFlash;
+        this.jammed = data.jammed;
+        this.bossImpact = data.bossImpact;
+        this.shieldHit = data.shieldHit;
+        this.formation = data.formation;
+    }
+
+    draw(fraction: number) {
+        const x = this.previousX + (this.x - this.previousX) * fraction;
+        const y = this.previousY + (this.y - this.previousY) * fraction;
+        if (x > width + 40) return;
+        ctx.save();
+        ctx.translate(Math.round(x) - Math.round(this.x), Math.round(y) - Math.round(this.y));
+        if (effects.ships) {
+            const bob = Math.round(Math.sin(this.age / 13 + this.spawnY / 31) * 2);
+            ctx.translate(0, bob);
+            this.renderExhaust();
         }
-
-        this.spawnIn = Math.max(32, 83 - wave * 4) + Math.random() * 18;
-        return true;
-    }
-
-    private static spawnCruiserEscort() {
-        const y = 100 + Math.random() * (height - 272);
-        const cruiser = new Enemy('cruiser', y);
-        cruiser.x += 106;
-        this.units.add(cruiser);
-        for (const offset of [-54, 54]) {
-            const escort = new Enemy('escort', y + offset);
-            escort.leader = cruiser;
-            escort.formationOffset = offset;
-            this.units.add(escort);
+        this.render();
+        if (this.jammed > 0 && this.jammed % 8 < 5) {
+            ctx.fillStyle = '#82f6ff';
+            ctx.fillRect(this.x + this.width * 0.26, this.y + this.height * 0.25, 12, 4);
+            ctx.fillRect(this.x + this.width * 0.61, this.y + this.height * 0.72, 9, 4);
         }
+        ctx.restore();
     }
 
-    private static spawnFlightPattern(pattern: FlightPattern) {
-        const { type, slots } = formationProfiles[pattern];
-        const center = height * (0.36 + Math.random() * 0.28);
-        const direction = Math.random() < 0.5 ? -1 : 1;
-        for (const slot of slots) {
-            const unit = new Enemy(type, center - ships[type].height / 2);
-            unit.formation = { pattern, slot, direction };
-            unit.y = unit.formationY();
-            if (pattern === 'convoy') unit.x += (slot + 1) * 86;
-            if (pattern === 'sweep') unit.x += Math.abs(slot) * 95;
-            this.units.add(unit);
-        }
-    }
-
-    static moveAll() {
-        for (const unit of this.units) {
-            unit.previousX = unit.x;
-            unit.previousY = unit.y;
-            unit.update();
-        }
-    }
-
-    static resolveContacts() {
-        let hit: { x: number; y: number } | undefined;
-        for (const unit of this.units) {
-            if (unit.x + unit.width <= 0) {
-                this.units.delete(unit);
-                hit = hit || { x: 0, y: unit.y + unit.height / 2 };
-                continue;
-            }
-            const impact = crewImpact(unit.previousX, unit.previousY, unit.width, unit.height,
-                unit.x - unit.previousX, unit.y - unit.previousY);
-            if (impact) {
-                if (unit.type !== 'boss') unit.destroy();
-                hit = impact;
-            }
-        }
-        return hit;
-    }
-
-    static snapshot() {
-        return Array.from(this.units, unit => ({
-            id: unit.id, type: unit.type, x: unit.x, y: unit.y, age: unit.age, attack: unit.attack,
-            aimAngle: unit.aimAngle, hull: unit.hull, hitFlash: unit.hitFlash, jammed: unit.jammed,
-            bossImpact: unit.bossImpact, shieldHit: unit.shieldHit, formation: unit.formation,
-        }));
-    }
-
-    static applySnapshot(snapshot: ReturnType<typeof Enemy.snapshot>, fraction = 1, smooth = false) {
-        this.units.clear();
-        for (const data of snapshot) {
-            const existing = this.remoteUnits.get(data.id);
-            const unit = existing?.type === data.type ? existing : new Enemy(data.type, data.y, data.id);
-            const blend = smooth && unit === existing;
-            unit.previousX = blend ? unit.previousX + (unit.x - unit.previousX) * fraction : data.x;
-            unit.previousY = blend ? unit.previousY + (unit.y - unit.previousY) * fraction : data.y;
-            unit.x = data.x;
-            unit.age = data.age;
-            unit.attack = data.attack;
-            unit.aimAngle = data.aimAngle;
-            unit.hull = data.hull;
-            unit.hitFlash = data.hitFlash;
-            unit.jammed = data.jammed;
-            unit.bossImpact = data.bossImpact;
-            unit.shieldHit = data.shieldHit;
-            unit.formation = data.formation;
-            this.units.add(unit);
-            if (data.id !== undefined) this.remoteUnits.set(data.id, unit);
-        }
-        for (const [id, unit] of this.remoteUnits) {
-            if (!this.units.has(unit)) this.remoteUnits.delete(id);
-        }
-    }
-
-    static renderAll(fraction = 1) {
-        for (const unit of this.units) {
-            const x = unit.previousX + (unit.x - unit.previousX) * fraction;
-            const y = unit.previousY + (unit.y - unit.previousY) * fraction;
-            if (x > width + 40) continue;
-            ctx.save();
-            ctx.translate(Math.round(x) - Math.round(unit.x), Math.round(y) - Math.round(unit.y));
-            if (effects.ships) {
-                const bob = Math.round(Math.sin(unit.age / 13 + unit.spawnY / 31) * 2);
-                ctx.translate(0, bob);
-                unit.renderExhaust();
-            }
-            unit.render();
-            if (unit.jammed > 0 && unit.jammed % 8 < 5) {
-                ctx.fillStyle = '#82f6ff';
-                ctx.fillRect(unit.x + unit.width * 0.26, unit.y + unit.height * 0.25, 12, 4);
-                ctx.fillRect(unit.x + unit.width * 0.61, unit.y + unit.height * 0.72, 9, 4);
-            }
-            ctx.restore();
-        }
-    }
-
-    private update() {
+    update() {
         if (this.shieldHit && --this.shieldHit.life === 0) this.shieldHit = undefined;
         if (this.bossImpact && --this.bossImpact.life === 0) this.bossImpact = undefined;
         if (this.jammed > 0 && --this.jammed % 3 !== 0) return;
@@ -224,14 +231,14 @@ export class Enemy {
                 this.y = (height - this.height) / 2 + Math.sin(this.age / 68) * (height * 0.22);
                 if (this.attack === 38) this.lockAim(this.weakPoint);
                 if (this.attack === 68) {
-                    enemyFire.volley(this.x, this.weakPoint, this.aimAngle, bossSpread);
+                    this.world.enemyFire.volley(this.x, this.weakPoint, this.aimAngle, bossSpread);
                     this.aimAngle = undefined;
                 }
             }
             this.maintainWing();
             return;
         }
-        if (this.leader && Enemy.units.has(this.leader)) {
+        if (this.leader && this.world.enemies.units.has(this.leader)) {
             if (this.leader.type === 'boss') {
                 this.x = Math.max(this.leader.x - 75, this.x - 9);
                 this.y = this.bossWingY();
@@ -256,7 +263,7 @@ export class Enemy {
             this.y = this.spawnY + Math.sin(this.age / 12) * 64;
         } else if (this.type === 'interceptor') {
             if (this.age < 65) {
-                if (!this.trackedPilot) this.trackedPilot = nearestPilot(this.x, this.targetY);
+                if (!this.trackedPilot) this.trackedPilot = this.world.nearestPilot(this.x, this.targetY);
                 const offset = this.trackedPilot.y + (this.trackedPilot.height - this.height) / 2 - this.y;
                 this.y += Math.max(-3, Math.min(3, offset));
             } else if (this.age >= 85) {
@@ -270,14 +277,14 @@ export class Enemy {
             this.attack++;
             if (this.attack === 0) this.lockAim(this.targetY);
             if (this.attack === 36) {
-                enemyFire.volley(this.x, this.targetY, this.aimAngle, singleShot);
+                this.world.enemyFire.volley(this.x, this.targetY, this.aimAngle, singleShot);
                 this.aimAngle = undefined;
             }
         }
     }
 
     private lockAim(y: number) {
-        const target = nearestPilot(this.x, y);
+        const target = this.world.nearestPilot(this.x, y);
         this.aimAngle = Math.atan2(target.y + target.height / 2 - y, target.x + target.width / 2 - this.x);
     }
 
@@ -296,16 +303,16 @@ export class Enemy {
 
     private maintainWing() {
         for (const slot of this.wing) {
-            if (slot.guard && Enemy.units.has(slot.guard)) continue;
+            if (slot.guard && this.world.enemies.units.has(slot.guard)) continue;
             if (slot.respawnIn > 0 && --slot.respawnIn > 0) continue;
 
-            const guard = new Enemy('escort', this.y);
+            const guard = this.world.enemies.create('escort', this.y);
             guard.leader = this;
             guard.formationOffset = slot.offset;
             guard.reinforcement = Boolean(slot.guard);
             guard.x = slot.guard ? this.x + this.width - 20 : this.x - 75;
             guard.y = guard.bossWingY();
-            Enemy.units.add(guard);
+            this.world.enemies.units.add(guard);
             slot.guard = guard;
             slot.respawnIn = 42;
         }
@@ -490,21 +497,21 @@ export class Enemy {
         if (this.hull === 0) {
             this.destroy();
             if (this.reinforcement) return true;
-            score.up(this.ship.points);
+            this.world.score.up(this.ship.points);
             const tier = this.type === 'boss' || this.type === 'cruiser' ? this.type : 'standard';
-            nodes.drop(this.x + this.width / 2, this.y + this.height / 2, tier);
+            this.world.nodes.drop(this.x + this.width / 2, this.y + this.height / 2, tier);
         }
         return true;
     }
 
-    private destroy() {
-        Enemy.units.delete(this);
+    destroy() {
+        this.world.enemies.units.delete(this);
         if (this.type === 'boss') {
             for (const { guard } of this.wing) {
-                if (guard && Enemy.units.has(guard)) guard.destroy();
+                if (guard && this.world.enemies.units.has(guard)) guard.destroy();
             }
         }
-        sounds.play('explosion');
-        explosions.add(this.x + this.width / 2, this.y + this.height / 2, this.type === 'boss' ? 2.4 : 1);
+        this.world.sounds.play('explosion');
+        this.world.explosions.add(this.x + this.width / 2, this.y + this.height / 2, this.type === 'boss' ? 2.4 : 1);
     }
 }

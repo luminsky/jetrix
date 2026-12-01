@@ -1,4 +1,4 @@
-import { ctx, gameCanvas, height, width } from '../main';
+import { ctx, gameCanvas, height, width } from '../render/canvas';
 
 export class Grid {
     private canvas: HTMLCanvasElement;

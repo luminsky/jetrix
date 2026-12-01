@@ -1,21 +1,20 @@
-import { scoreEl } from '../main';
-
 export class Score {
     #count = 0;
+
+    constructor(private changed: (count: number) => void) {}
 
     get count() {
         return this.#count;
     }
 
     up(amount: number) {
-        this.#count += amount;
-        scoreEl.textContent = String(this.#count);
+        this.set(this.#count + amount);
     }
 
     set(count: number) {
         if (this.#count === count) return;
         this.#count = count;
-        scoreEl.textContent = String(count);
+        this.changed(count);
     }
 
     clear() {

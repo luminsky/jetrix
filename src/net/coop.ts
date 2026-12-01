@@ -1,4 +1,4 @@
-import type { Weapon } from './player';
+import type { Weapon } from '../config/weapons';
 
 export type Role = 'host' | 'guest';
 export interface PilotInput { x: number; y: number; gun: Weapon; fire: boolean; held?: boolean; }

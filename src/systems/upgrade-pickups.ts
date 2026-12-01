@@ -1,4 +1,5 @@
-import { ctx, collideWithCrew, glow, height, width } from '../main';
+import type { GameWorld } from '../game/world';
+import { ctx, glow, height, width } from '../render/canvas';
 import { timedIds, TimedUpgrade, upgradeSpecs } from './upgrades';
 
 interface Pickup {
@@ -9,6 +10,8 @@ interface Pickup {
 }
 
 export class UpgradePickups {
+    constructor(private readonly world: Pick<GameWorld, 'collideWithCrew'>) {}
+
     private pickup?: Pickup;
     private spawnIn = 0;
 
@@ -28,7 +31,7 @@ export class UpgradePickups {
         pickup.x -= 3;
         pickup.age++;
         const y = this.displayY(pickup);
-        const collected = collideWithCrew(pickup.x - 14, y - 14, 28, 28);
+        const collected = this.world.collideWithCrew(pickup.x - 14, y - 14, 28, 28);
         if (collected || pickup.x < -45) {
             this.pickup = undefined;
             this.spawnIn = 540 + Math.floor(Math.random() * 540);

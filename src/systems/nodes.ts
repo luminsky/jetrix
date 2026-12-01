@@ -1,7 +1,8 @@
-import { retain } from './retain';
-import type { Role } from './coop';
-import { ctx, nearestPilot, crewShip, collideWithCrew, glow, height, player, width } from '../main';
-import { drawSprite } from './sprites';
+import type { GameWorld } from '../game/world';
+import { retain } from '../game/retain';
+import type { Role } from '../net/coop';
+import { ctx, glow, height, width } from '../render/canvas';
+import { drawSprite } from '../render/sprites';
 
 const lootThresholds = { standard: [0.61, 0.95], cruiser: [0.36, 0.75, 0.94], boss: [0.13, 0.39, 0.70, 0.91] };
 export type LootTier = keyof typeof lootThresholds;
@@ -16,6 +17,8 @@ interface NodePickup {
 }
 
 export class Nodes {
+    constructor(private readonly world: Pick<GameWorld, 'nearestPilot' | 'crewShip' | 'collideWithCrew' | 'player'>) {}
+
     private pickups: NodePickup[] = [];
     private arrivals: { x: number; y: number; age: number; phase: number; pilot?: Role }[] = [];
 
@@ -65,8 +68,8 @@ export class Nodes {
                 pickup.y = boundedY;
                 pickup.vy *= -0.6;
             }
-            if (player.upgrades.has('magnet')) {
-                const target = nearestPilot(pickup.x, pickup.y);
+            if (this.world.player.upgrades.has('magnet')) {
+                const target = this.world.nearestPilot(pickup.x, pickup.y);
                 const dx = target.x + target.width / 2 - pickup.x;
                 const dy = target.y + target.height / 2 - pickup.y;
                 const distance = Math.hypot(dx, dy);
@@ -77,7 +80,7 @@ export class Nodes {
                 }
             }
             const y = this.orbY(pickup);
-            const pilot = collideWithCrew(pickup.x - 9, y - 9, 18, 18);
+            const pilot = this.world.collideWithCrew(pickup.x - 9, y - 9, 18, 18);
             if (pilot) {
                 collected++;
                 this.arrivals.push({ x: pickup.x, y, age: 0, pilot, phase: pickup.phase });
@@ -121,7 +124,7 @@ export class Nodes {
         for (const arrival of this.arrivals) {
             const t = arrival.age / 23;
             const pull = 1 - (1 - t) ** 3;
-            const ship = crewShip(arrival.pilot ?? 'host');
+            const ship = this.world.crewShip(arrival.pilot ?? 'host');
             const x = arrival.x + (ship.x + ship.width * 0.52 - arrival.x) * pull;
             const y = arrival.y + (ship.y + ship.height / 2 - arrival.y) * pull;
             ctx.globalAlpha = 1 - t;

@@ -1,6 +1,6 @@
-import type { WorldSnapshot } from '../main';
-import { isShipType, isFlightPattern } from './enemy';
-import { timedIds, upgradeIds } from './upgrades';
+import type { WorldSnapshot } from './capture-world';
+import { isShipType, isFlightPattern } from '../config/enemies';
+import { timedIds, upgradeIds } from '../systems/upgrades';
 
 type RecordValue = Record<string, unknown>;
 type Check = (value: unknown) => boolean;

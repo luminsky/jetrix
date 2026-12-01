@@ -1,6 +1,6 @@
 import { effectRandom } from './effect-random';
-import { ctx, height, width } from '../main';
-import { effects } from './preferences';
+import { ctx, height, width } from '../render/canvas';
+import { effects } from '../services/preferences';
 import { drawSprite } from './sprites';
 
 const planetColors = [

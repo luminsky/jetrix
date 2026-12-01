@@ -1,6 +1,7 @@
 import { effectRandom } from './effect-random';
-import { ctx, height, player, width } from '../main';
-import { effects } from './preferences';
+import { ctx, height, width } from '../render/canvas';
+import type { Player } from '../entities/player';
+import { effects } from '../services/preferences';
 import { SpaceScenery } from './space-scenery';
 
 const palettes = [
@@ -46,7 +47,7 @@ export class Background {
         return effects.parallax ? this.offsetY : 0;
     }
 
-    constructor() {
+    constructor(private player: Player) {
         this.resize();
         this.scenery.reset();
     }
@@ -88,8 +89,8 @@ export class Background {
 
     update() {
         this.age++;
-        const targetX = effects.parallax ? (0.5 - (player.x + player.width / 2) / width) * 100 : 0;
-        const targetY = effects.parallax ? (0.5 - (player.y + player.height / 2) / height) * 70 : 0;
+        const targetX = effects.parallax ? (0.5 - (this.player.x + this.player.width / 2) / width) * 100 : 0;
+        const targetY = effects.parallax ? (0.5 - (this.player.y + this.player.height / 2) / height) * 70 : 0;
         this.offsetX += (targetX - this.offsetX) * 0.065;
         this.offsetY += (targetY - this.offsetY) * 0.065;
         for (const star of this.stars) star.x = wrap(star.x - star.speed * 1.24, width);
