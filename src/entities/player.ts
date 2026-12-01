@@ -1,3 +1,4 @@
+import { ShipTilt } from '../render/ship-tilt';
 import type { GameWorld } from '../game/world';
 import { ctx, height, width } from '../render/canvas';
 import { advancePilot } from '../physics/flight';
@@ -15,6 +16,7 @@ const exhaustFrames = [
 ] as const;
 
 export class Player {
+    private readonly tilt = new ShipTilt();
     x = 0;
     y = 0;
     previousX = 0;
@@ -120,6 +122,7 @@ export class Player {
         const x = this.previousX + (this.x - this.previousX) * fraction;
         const y = this.previousY + (this.y - this.previousY) * fraction;
         ctx.translate(Math.round(x) - this.x, Math.round(y) - this.y);
+        if (effects.ships) this.tilt.apply(this.x + this.width / 2, this.y + this.height / 2, 1);
         if (effects.ships) ctx.translate(0, Math.round(Math.sin(this.animationAge / 13) * 3));
         if (shielded) this.renderShield();
 

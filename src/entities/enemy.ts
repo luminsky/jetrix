@@ -1,3 +1,4 @@
+import { ShipTilt } from '../render/ship-tilt';
 import type { GameWorld } from '../game/world';
 import { bossSpread, singleShot } from '../systems/enemy-fire';
 import type { Player } from './player';
@@ -128,6 +129,7 @@ export class EnemyFleet {
 }
 
 export class Enemy {
+    private readonly tilt = new ShipTilt();
     x = width;
     previousX = width;
     previousY: number;
@@ -204,11 +206,29 @@ export class Enemy {
         ctx.save();
         ctx.translate(Math.round(x) - Math.round(this.x), Math.round(y) - Math.round(this.y));
         if (effects.ships) {
+            this.tilt.apply(this.x + this.width / 2, this.y + this.height / 2, -1);
             const bob = Math.round(Math.sin(this.age / 13 + this.spawnY / 31) * 2);
             ctx.translate(0, bob);
             this.renderExhaust();
         }
         this.render();
+        const damage = 1 - this.hull / this.ship.hull;
+        if (damage > 0) {
+            // Keep each breach anchored to the same hull plate as the ship moves.
+            for (let i = 0; i < Math.ceil(damage * 4); i++) {
+                const x = Math.round(this.x + this.width * (0.32 + i * 0.12));
+                const y = Math.round(this.y + this.height * (i % 2 ? 0.41 : 0.56));
+                ctx.fillStyle = '#351f30';
+                ctx.fillRect(x - 2, y - 2, 12, 6);
+                glow('#ff652494', '#ff410000', x + 4, y + 1, 26 + damage * 22);
+                ctx.fillStyle = '#ff822c';
+                ctx.fillRect(x, y, 11, 5);
+                if (effects.ships && (this.age + i * 3) % 14 < 8) {
+                    ctx.fillStyle = '#ffce7a';
+                    ctx.fillRect(x + 2, y, 6, 3);
+                }
+            }
+        }
         if (this.jammed > 0 && this.jammed % 8 < 5) {
             ctx.fillStyle = '#82f6ff';
             ctx.fillRect(this.x + this.width * 0.26, this.y + this.height * 0.25, 12, 4);
@@ -376,12 +396,7 @@ export class Enemy {
                 ctx.fillRect(x - length - 2, y + this.height / 2 - 1, length, 2);
             }
         }
-        if (this.type === 'cruiser') {
-            for (let i = 0; i < this.ship.hull; i++) {
-                ctx.fillStyle = i < this.hull ? '#c592f6' : '#302143';
-                ctx.fillRect(x + 43 + i * 12, y - 6, 8, 3);
-            }
-        }
+
     }
 
     private get exposed() {
@@ -404,11 +419,6 @@ export class Enemy {
 
         this.renderBossShield(x + 19);
         if (impact && effects.explosions) this.renderBossImpact(x + 30, this.y + impact.offsetY, age);
-
-        for (let i = 0; i < this.ship.hull; i++) {
-            ctx.fillStyle = i < this.hull ? '#ff87bd' : '#3b264e';
-            ctx.fillRect(x + 19 + i * 20, this.y - 14, 15, 5);
-        }
     }
 
     private renderBossShield(x: number) {
@@ -494,6 +504,7 @@ export class Enemy {
         }
         this.hull = Math.max(0, this.hull - damage);
         this.hitFlash = 5;
+        if (this.hull > 0) this.world.explosions.shedArmor(this.x + this.width * 0.22, y, 3);
         if (this.hull === 0) {
             this.destroy();
             if (this.reinforcement) return true;
@@ -513,5 +524,6 @@ export class Enemy {
         }
         this.world.sounds.play('explosion');
         this.world.explosions.add(this.x + this.width / 2, this.y + this.height / 2, this.type === 'boss' ? 2.4 : 1);
+        this.world.explosions.shedArmor(this.x + this.width / 2, this.y + this.height / 2, this.type === 'boss' ? 10 : 5, this.type);
     }
 }

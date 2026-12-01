@@ -126,6 +126,7 @@ export class Bullets {
     }
 
     render() {
+        ctx.save();
         for (const beam of this.beams) {
             const intensity = Math.floor(beam.age * 70);
             const color = `rgba(255,${intensity},${intensity},${beam.age.toFixed(2)})`;
@@ -138,6 +139,8 @@ export class Bullets {
             ctx.stroke();
             glow(color, '#ff000000', beam.start, beam.y, Math.max(2, intensity * 2));
         }
+
+        ctx.restore();
 
         for (const { x, y, angle } of this.plasma) {
             ctx.save();

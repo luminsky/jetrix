@@ -41,14 +41,13 @@
                 </div>
                 <div id="active-upgrades" role="group" aria-label="Active upgrades" hidden></div>
             </div>
-            <button id="pause-button" type="button" hidden>Pause</button>
+            <span id="pause-hint" hidden><kbd>Esc</kbd> to pause</span>
 
             <div id="wave-notice" role="status" hidden></div>
 
             <div id="flight-menu" role="group" aria-label="Quick flight menu" hidden>
-                <button type="button" data-view="settings">Settings</button>
+                <button type="button" data-view="pause">Menu</button>
                 <button type="button" data-view="upgrade">Upgrade</button>
-                <button type="button" data-view="leaderboard">Leaderboard</button>
                 <div class="flight-menu-weapons" role="group" aria-label="Weapons">
                     <button type="button" data-gun="laser" aria-label="Laser" title="Laser"><i class="hud-icon" data-icon="laser" aria-hidden="true"></i></button>
                     <button type="button" data-gun="plasma" aria-label="Plasma" title="Plasma"><i class="hud-icon" data-icon="plasma" aria-hidden="true"></i></button>
@@ -59,12 +58,18 @@
             <button id="away-pause" type="button" aria-label="Resume flight" hidden>C'mon, get back!</button>
 
             <div id="panel-shell">
-                <section id="panel" class="glow-panel" role="dialog" aria-modal="true" aria-labelledby="panel-title">
+                <section id="panel" tabindex="-1" class="glow-panel" role="dialog" aria-modal="true" aria-labelledby="panel-title">
                     <h1 id="panel-title">Jetrix</h1>
+                    <button id="fullscreen-panel" type="button" data-fullscreen aria-label="Fullscreen" title="Fullscreen" aria-pressed="false"><i aria-hidden="true">⛶</i></button>
                     <button id="close-panel" type="button" aria-label="Close panel" title="Close panel" hidden>
-                        <i aria-hidden="true"></i>
+                        <i aria-hidden="true">×</i>
                     </button>
 
+                    <nav id="menu-tabs" aria-label="Game menu">
+                        <button type="button" data-panel="game" aria-current="page">Game</button>
+                        <button type="button" data-panel="settings">Settings</button>
+                        <button type="button" data-panel="leaderboard">Leaderboard</button>
+                    </nav>
                     <div id="panel-content">
                         <div id="start-view">
                             <p id="run-summary" role="status" hidden></p>
@@ -81,28 +86,23 @@
                             <p id="network-status" role="status" hidden></p>
                             <div class="panel-actions">
                                 <button type="button" data-panel="coop" hidden>Co-op</button>
-                                <button type="button" data-panel="settings">Settings</button>
-                                <button type="button" data-panel="leaderboard">Leaderboard</button>
-                                <button type="button" data-fullscreen aria-pressed="false">Fullscreen</button>
                             </div>
-                            <p class="controls">Collect blue nodes to fund upgrades. Fly through violet modules for temporary boosts. Click, tap or press Space to fire. Use 1–3 to switch weapons. F toggles fullscreen. Esc pauses. Hold right-click, point to an option and release.</p>
                         </div>
 
                         <div id="pause-view" hidden>
-                            <div class="panel-actions">
-                                <button type="button" data-panel="settings">Settings</button>
-                                <button type="button" data-panel="upgrade">Upgrade</button>
-                                <button type="button" data-panel="leaderboard">Leaderboard</button>
-                                <button type="button" data-fullscreen aria-pressed="false">Fullscreen</button>
-                            </div>
                             <button id="leave-coop" type="button" hidden>Leave co-op</button>
-                            <div class="flight-menu-weapons" role="group" aria-label="Weapons">
-                                <button type="button" data-gun="laser" aria-label="Laser" title="Laser"><i class="hud-icon" data-icon="laser" aria-hidden="true"></i></button>
-                                <button type="button" data-gun="plasma" aria-label="Plasma" title="Plasma"><i class="hud-icon" data-icon="plasma" aria-hidden="true"></i></button>
-                                <button type="button" data-gun="tesla" aria-label="Tesla" title="Tesla"><i class="hud-icon" data-icon="tesla" aria-hidden="true"></i></button>
-                            </div>
                         </div>
 
+                        <section id="instructions" aria-label="Flight instructions">
+                            <h2>Flight controls</h2>
+                            <dl><dt>Steer</dt><dd>Move the pointer</dd>
+                                <dt>Fire</dt><dd>Click, tap or press Space</dd>
+                                <dt>Weapon</dt><dd>Tap right-click to cycle, or press 1–3</dd>
+                                <dt>Upgrade</dt><dd>Press U to open or close the workshop</dd>
+                                <dt>Quick menu</dt><dd>Hold right-click, point and release</dd>
+                                <dt>Display</dt><dd>Esc pauses · F toggles fullscreen</dd></dl>
+                            <p>Collect blue nodes to fund upgrades. Fly through violet modules for temporary boosts.</p>
+                        </section>
                         <section id="settings" aria-label="Settings" hidden>
                             <div id="effect-options"></div>
                             <fieldset class="settings-group audio-options">
@@ -119,7 +119,7 @@
                             <div id="upgrades">
                                 <div class="blueprint-schematic" aria-hidden="true">
                                     <div class="blueprint-ship">
-                                        <div class="blueprint-draft"><i class="blueprint-hull"></i></div>
+                                        <div class="workshop-sprite"></div>
                                     </div>
                                 </div>
                                 <section class="upgrade-list" id="upgrade-offers-left" aria-label="Permanent upgrades"></section>

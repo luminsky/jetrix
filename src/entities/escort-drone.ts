@@ -1,8 +1,11 @@
+import { effects } from '../services/preferences';
+import { ShipTilt } from '../render/ship-tilt';
 import type { GameWorld } from '../game/world';
 import { ctx, glow, height, width } from '../render/canvas';
 import { Enemy } from './enemy';
 
 export class EscortDrone {
+    private readonly tilt = new ShipTilt();
     constructor(private readonly world: Pick<GameWorld, 'player' | 'enemies'>) {}
 
     private active = false;
@@ -93,6 +96,7 @@ export class EscortDrone {
             ctx.stroke();
             ctx.globalAlpha = 1;
         }
+        if (effects.ships) this.tilt.apply(this.x, this.y, 1);
         glow('#60c9ff55', '#60c9ff00', x, y, 38);
         ctx.fillStyle = '#203953';
         ctx.fillRect(x - 12, y - 7, 16, 14);

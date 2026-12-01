@@ -91,7 +91,7 @@ body {
 }
 
 .hud,
-#pause-button {
+#pause-hint {
     z-index: 1;
     position: absolute;
     top: 1rem;
@@ -186,8 +186,14 @@ body {
     &.timed { font-variant-numeric: tabular-nums; }
 }
 
-#pause-button {
+#pause-hint {
     right: 1rem;
+    pointer-events: none;
+    user-select: none;
+    color: $muted;
+    font-size: .85rem;
+    text-shadow: 0 1px 3px #06111f;
+    kbd { color: $cyan; font: inherit; font-weight: bold; }
 }
 
 #wave-notice,
@@ -258,7 +264,7 @@ body {
     &[data-view='upgrade'] { width: min(52rem, 100%); }
 
     h1 {
-        margin: 0 2.4rem 1rem 0;
+        margin: 0 5.4rem 1rem 0;
         overflow-wrap: anywhere;
         font: clamp(1.25rem, 5vw, 1.95rem)/1.2 $heading;
         color: $cyan;
@@ -272,7 +278,7 @@ body {
     margin: -0.16rem;
 }
 
-#close-panel {
+#fullscreen-panel, #close-panel {
     position: absolute;
     top: 0.65rem;
     right: 0.65rem;
@@ -283,12 +289,25 @@ body {
     padding: 0;
 
     i {
-        width: 0.85rem;
-        height: 1rem;
-        background: currentColor;
-        clip-path: polygon(0 0, 100% 50%, 0 100%);
+        font: normal 1.6rem/1 sans-serif;
     }
 }
+#fullscreen-panel { right: 3.55rem; }
+#menu-tabs {
+    display: flex;
+    margin-bottom: 1rem;
+    border-bottom: 1px solid rgba($cyan-bright, .45);
+    button { flex: 1; padding-inline: .25rem; border: 0; background: transparent; }
+    [aria-current="page"] { color: $cyan-bright; box-shadow: inset 0 -2px $cyan-bright; }
+}
+#instructions {
+    font-size: .92rem;
+    h2 { font-size: 1rem; color: $cyan; }
+    dl { display: grid; grid-template-columns: auto 1fr; gap: .4rem 1rem; }
+    dt { color: $cyan; }
+    dd { margin: 0; }
+}
+
 
 button,
 input {
@@ -388,91 +407,95 @@ button {
     }
 }
 
-$schematic-outline: polygon(0 23%, 32% 29%, 46% 0, 64% 0, 100% 50%, 64% 100%, 46% 100%, 32% 71%, 0 77%, 11% 50%);
+#panel:focus { outline: none; }
 
+#menu-tabs button:not(:disabled):hover {
+    background: transparent;
+    box-shadow: none;
+    color: #e0faff;
+    text-shadow: 0 0 .6rem $cyan-bright;
+}
+#menu-tabs button[aria-current="page"]:not(:disabled):hover { box-shadow: inset 0 -2px $cyan-bright; }
+
+#panel-shell:has(#panel[data-view='upgrade']) {
+    padding: 0;
+    background: radial-gradient(ellipse at center, #071928e8, #020913f5 75%);
+}
+@media (prefers-reduced-motion: no-preference) {
+    #panel-shell[inert]:has(#panel[data-view='upgrade']) {
+        opacity: 0;
+        transition: opacity 640ms ease-in;
+    }
+}
+#panel[data-view='upgrade'] {
+    width: 100%;
+    height: 100%;
+    padding: clamp(1rem, 3vw, 3rem);
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    translate: none;
+    animation: none;
+
+    h1 { position: absolute; top: 1rem; left: 1.25rem; font-size: 1.2rem; }
+    #panel-content { flex: 1; margin: 0; padding: 0; }
+}
+#workshop {
+    width: min(68rem, 100%);
+    min-height: 100%;
+    margin: auto;
+    display: grid;
+    grid-template-rows: minmax(min-content, 1fr) auto minmax(min-content, 1fr);
+    .shop-overview { align-self: end; margin: 3rem 0 1.5rem; }
+    .ship-service { align-self: start; }
+}
 #upgrades {
-    --ship-column: clamp(7rem, 16vw, 10rem);
+    --ship-column: clamp(12rem, 32vw, 25rem);
     --trace-color: #{rgba($cyan-bright, 0.54)};
     display: grid;
     grid-template-columns: minmax(0, 1fr) var(--ship-column) minmax(0, 1fr);
-    min-height: 5.4rem;
-
-    .upgrade-list { align-content: center; }
-
-    > section:first-of-type { grid-column: 1; grid-row: 1; }
-    > section:last-of-type { grid-column: 3; grid-row: 1; }
+    .upgrade-list { align-content: center; gap: 1.2rem; }
+    > section:first-of-type { grid-area: 1 / 1; }
+    > section:last-of-type { grid-area: 1 / 3; }
 }
-
 .blueprint-schematic {
     position: relative;
     display: grid;
     place-items: center;
-    grid-column: 2;
-    grid-row: 1;
-
+    grid-area: 1 / 2;
+    background: radial-gradient(ellipse, #2a81974d, transparent 68%);
     &::before {
         content: '';
         position: absolute;
-        top: 0;
-        bottom: 0;
-        left: 50%;
-        border-left: 1px solid var(--trace-color);
-        animation: blueprint-module 0.35s ease-out backwards;
+        width: 78%;
+        aspect-ratio: 1;
+        border: 1px dashed #67cce535;
+        border-radius: 50%;
     }
 }
-
-.blueprint-ship {
-    position: relative;
+.blueprint-schematic::after {
+    content: '';
+    position: absolute;
+    height: 85%;
+    width: 1px;
+    background: linear-gradient(transparent, var(--trace-color) 20% 80%, transparent);
+}
+.blueprint-ship { position: relative; width: 70%; z-index: 1; }
+.workshop-sprite {
     width: 100%;
-    height: clamp(4.2rem, 8vw, 6.5rem);
-    overflow: hidden;
-
-    &::after {
-        content: '';
-        position: absolute;
-        inset: 0 auto 0 0;
-        width: 1px;
-        pointer-events: none;
-        background: #abedff;
-        box-shadow: 0 0 9px 2px #51bcff;
-        animation: blueprint-scan 0.95s ease-out both;
-    }
-}
-
-.blueprint-draft {
-    position: absolute;
-    inset: 0;
-    animation: blueprint-trace 0.85s ease-out both;
-}
-
-.blueprint-hull {
-    position: absolute;
-    inset: 1rem 7%;
-    background: $cyan-bright;
-    clip-path: $schematic-outline;
-
-    &::before {
-        position: absolute;
-        content: '';
-        inset: 2px 3px;
-        background: #0b3556;
-        clip-path: $schematic-outline;
-    }
-
-    &::after {
-        content: '';
-        position: absolute;
-        inset: 29% 19% 29% 39%;
-        background: rgba($cyan-bright, 0.52);
-        clip-path: polygon(0 50%, 43% 5%, 100% 50%, 43% 95%);
-    }
+    aspect-ratio: 46 / 31;
+    background: url('./assets/img/jetrix-atlas.png') top left / 417.3913% 619.3548% no-repeat;
+    image-rendering: pixelated;
+    filter: drop-shadow(0 0 12px #52b6e44a);
 }
 
 #workshop .upgrade-list button {
     position: relative;
-    border-bottom-color: var(--trace-color);
+    border: 0;
+    border-bottom: 1px solid var(--trace-color);
+    background: linear-gradient(90deg, #16384abf, #0c203099);
     animation: blueprint-module 0.27s ease-out backwards;
-    animation-delay: calc(60ms * var(--module-order, 0));
+    animation-delay: calc(300ms + 60ms * var(--module-order, 0));
 
     &::after {
         content: '';
@@ -499,18 +522,6 @@ $schematic-outline: polygon(0 23%, 32% 29%, 46% 0, 64% 0, 100% 50%, 64% 100%, 46
 @keyframes blueprint-link {
     from { transform: scaleX(0); }
     to { transform: scaleX(1); }
-}
-
-@keyframes blueprint-trace {
-    from { clip-path: inset(0 100% 0 0); }
-    to { clip-path: inset(0); }
-}
-
-@keyframes blueprint-scan {
-    0% { left: 0; opacity: 0; }
-    15% { opacity: 0.85; }
-    85% { opacity: 0.85; }
-    100% { left: 100%; opacity: 0; }
 }
 
 @keyframes blueprint-module {
@@ -783,17 +794,19 @@ $schematic-outline: polygon(0 23%, 32% 29%, 46% 0, 64% 0, 100% 50%, 64% 100%, 46
     .blueprint-schematic {
         grid-column: 1;
         grid-row: auto;
-        min-height: 5.25rem;
-
-        &::before {
-            inset: 50% 50% 0 -0.85rem;
-            border-left: 0;
-            border-right: 1px solid var(--trace-color);
-            border-bottom: 1px solid var(--trace-color);
-        }
+        min-height: 11rem;
+    }
+    #workshop { grid-template-rows: auto auto 1fr; }
+    #upgrades { padding-left: 0; }
+    #upgrades > section { margin-left: .85rem; }
+    .blueprint-schematic::before { width: 10rem; }
+    .blueprint-ship { width: 10rem; }
+    #workshop .shop-overview {
+        min-height: max(3.5rem, calc(50dvh - 5.5rem - clamp(1rem, 3vw, 3rem)));
+        align-items: flex-end;
+        margin: 0;
     }
 
-    .blueprint-ship { width: min(10rem, 100%); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -801,9 +814,7 @@ $schematic-outline: polygon(0 23%, 32% 29%, 46% 0, 64% 0, 100% 50%, 64% 100%, 46
     #flight-menu,
     #away-pause,
     #wave-notice,
-    .blueprint-draft,
     .blueprint-schematic::before,
-    .blueprint-ship::after,
     #workshop .upgrade-list button,
     #workshop .upgrade-list button::after {
         animation: none;
@@ -814,7 +825,7 @@ $schematic-outline: polygon(0 23%, 32% 29%, 46% 0, 64% 0, 100% 50%, 64% 100%, 46
         transition: none;
     }
 
-    .blueprint-ship::after { opacity: 0; }
+
 
     button,
     #game-canvas,

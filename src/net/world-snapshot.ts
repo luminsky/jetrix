@@ -69,6 +69,9 @@ function nodes(value: unknown) {
 function explosions(value: unknown) {
     return record(value) && between(value.flash, 0, 1) &&
         list(value.bursts, b => point(b) && between(b.size, 0, 10) && between(b.life, 1, 14)) &&
+        optional(value.debris, parts => list(parts, p => moving(p) && between(p.duration, 60, 180) &&
+            between(p.life, 0, p.duration) && between(p.size, 8, 16) &&
+            (p.ship === undefined || (isShipType(p.ship) && count(p.section) && between(p.section, 0, 2))), 96)) &&
         list(value.sparks, s => moving(s) && between(s.duration, 1, 46) &&
             between(s.life, 0, s.duration) && between(s.size, 1, 20));
 }

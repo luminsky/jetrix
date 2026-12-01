@@ -31,6 +31,11 @@ export function startGame() {
     const sounds = new Sounds();
     const score = new Score(value => scoreEl.textContent = String(value));
     const aimTarget = { x: 300, y: fit(height / 2) };
+    let mouseAnchor: { x: number; y: number; shipX: number; shipY: number } | undefined;
+    let workshopZoom: Animation | undefined;
+    let closingWorkshop = false;
+    let lockingMouse = false;
+    let mouseSteering = false;
     const game = new GameWorld(aimTarget, score, sounds, () => inMatch, () => role === 'host');
     const { player, wingmate, nodes, enemyFire, explosions, bullets, upgradePickups, escortDrone } = game;
     const bg = new Background(player);
@@ -117,7 +122,7 @@ export function startGame() {
     const form = document.querySelector<HTMLFormElement>('#start-form');
     const nameInput = document.querySelector<HTMLInputElement>('#pilot-name');
     const startButton = document.querySelector<HTMLButtonElement>('#start-button');
-    const pauseButton = document.querySelector<HTMLButtonElement>('#pause-button');
+    const pauseHint = document.getElementById('pause-hint');
     const records = document.getElementById('records');
     const summary = document.getElementById('run-summary');
     const coopLobby = document.getElementById('coop-lobby');
@@ -195,7 +200,7 @@ export function startGame() {
     const renderWorkshop = bindWorkshop(flight, player, signal,
         () => state === 'paused' && role !== 'guest',
         () => { sounds.play('menu-buy'); updateHud(); },
-        () => closeButton.focus({ preventScroll: true }));
+        () => panel.focus({ preventScroll: true }));
     const waveNotice = document.getElementById('wave-notice');
 
     type PanelView = 'start' | 'pause' | 'upgrade' | 'settings' | 'leaderboard' | 'coop' | 'coop-create' | 'coop-join';
@@ -391,7 +396,7 @@ export function startGame() {
     function finishDisconnect(message: string) {
         hideMenu(flightMenu);
         awayPause.hidden = true;
-        pauseButton.hidden = true;
+        pauseHint.hidden = true;
         waveNotice.hidden = true;
         gameCanvas.classList.remove('playing');
         summary.hidden = true;
@@ -519,7 +524,10 @@ export function startGame() {
 
     function render() {
         const shield = inMatch && role === 'guest' ? guestWorld.remoteShield : player.upgrades.has('shield');
-        renderScene(game, layers, guestWorld.fraction(performance.now()), inMatch, shield);
+        const ship = inMatch && role === 'guest' ? wingmate : player;
+        const cursor = state === 'playing' && mouseSteering ?
+            { x: aimTarget.x + ship.width / 2, y: aimTarget.y + ship.height / 2 } : undefined;
+        renderScene(game, layers, guestWorld.fraction(performance.now()), inMatch, shield, cursor);
     }
 
     function advanceFrame() {
@@ -552,7 +560,7 @@ export function startGame() {
         hideMenu(flightMenu);
         awayPause.hidden = true;
         gameCanvas.classList.remove('playing');
-        pauseButton.hidden = true;
+        pauseHint.hidden = true;
         waveNotice.hidden = true;
 
         if (nextState === 'finished') {
@@ -563,7 +571,47 @@ export function startGame() {
         setPanelView(nextState === 'finished' ? 'start' : view);
     }
 
+    function lockMouse() {
+        if (lockingMouse || document.pointerLockElement || !gameCanvas.requestPointerLock ||
+            !window.matchMedia('(any-pointer: fine)').matches) return;
+        lockingMouse = true;
+        try {
+            Promise.resolve(gameCanvas.requestPointerLock()).catch(() => { lockingMouse = false; });
+        } catch {
+            lockingMouse = false;
+        }
+    }
+
+    function releaseMouse() {
+        if (document.pointerLockElement === gameCanvas) document.exitPointerLock();
+    }
+
+    document.addEventListener('pointerlockchange', () => {
+        lockingMouse = false;
+        mouseAnchor = undefined;
+        if (document.pointerLockElement === gameCanvas) {
+            if (state !== 'playing' && !closingWorkshop) releaseMouse();
+        } else if (state === 'playing') pauseFromControls();
+    }, { signal });
+    document.addEventListener('pointerlockerror', () => { lockingMouse = false; }, { signal });
+    gameCanvas.addEventListener('click', () => {
+        if (state === 'playing') lockMouse();
+    }, { signal });
+    gameCanvas.addEventListener('mousemove', event => {
+        if (state !== 'playing' || document.pointerLockElement !== gameCanvas) return;
+        const rect = gameCanvas.getBoundingClientRect();
+        const ship = inMatch && role === 'guest' ? wingmate : player;
+        aimTarget.x = Math.max(0, Math.min(width - ship.width, aimTarget.x + event.movementX * width / rect.width));
+        aimTarget.y = Math.max(0, Math.min(height - ship.height, aimTarget.y + event.movementY * height / rect.height));
+    }, { signal });
+
     function play() {
+        const ship = inMatch && role === 'guest' ? wingmate : player;
+        aimTarget.x = ship.x;
+        aimTarget.y = ship.y;
+        mouseAnchor = undefined;
+        lockMouse();
+        mouseSteering = true;
         resetFiring();
         state = 'playing';
         sendHostPause(false);
@@ -572,7 +620,7 @@ export function startGame() {
         hideMenu(panelShell);
         centerPanel();
         clock.reset(performance.now());
-        pauseButton.hidden = false;
+        pauseHint.hidden = false;
         gameCanvas.classList.add('playing');
         waveNotice.hidden = flight.noticeTime <= 0 || (inMatch && role === 'guest');
         gameCanvas.focus();
@@ -623,13 +671,33 @@ export function startGame() {
     }, { signal });
 
     function aim(event: PointerEvent) {
+        if (document.pointerLockElement === gameCanvas) return;
         const rect = gameCanvas.getBoundingClientRect();
         const point = crtDisplay.scenePoint(
             (event.clientX - rect.left) / rect.width,
             (event.clientY - rect.top) / rect.height
         );
-        aimTarget.x = point.x * width;
-        aimTarget.y = point.y * height;
+        const ship = inMatch && role === 'guest' ? wingmate : player;
+        const x = point.x * width - ship.width / 2;
+        const y = point.y * height - ship.height / 2;
+        mouseSteering = event.pointerType === 'mouse';
+        if (mouseSteering) {
+            // Map both remaining mouse ranges to the full playfield if capture is unavailable.
+            const px = Math.max(0, Math.min(1, point.x));
+            const py = Math.max(0, Math.min(1, point.y));
+            if (!mouseAnchor) mouseAnchor = { x: px, y: py, shipX: aimTarget.x, shipY: aimTarget.y };
+            const project = (value: number, origin: number, start: number, limit: number) =>
+                value < origin ? start * value / origin :
+                    start + (limit - start) * (value - origin) / Math.max(0.0001, 1 - origin);
+            aimTarget.x = project(px, mouseAnchor.x, mouseAnchor.shipX, width - ship.width);
+            aimTarget.y = project(py, mouseAnchor.y, mouseAnchor.shipY, height - ship.height);
+        } else {
+            mouseAnchor = undefined;
+            aimTarget.x = x;
+            aimTarget.y = y;
+        }
+        aimTarget.x = Math.max(0, Math.min(width - ship.width, aimTarget.x));
+        aimTarget.y = Math.max(0, Math.min(height - ship.height, aimTarget.y));
     }
 
     function resetFiring() {
@@ -705,6 +773,10 @@ export function startGame() {
     }
 
     function setPanelView(view: PanelView) {
+        closingWorkshop = false;
+        workshopZoom?.cancel();
+        workshopZoom = undefined;
+        releaseMouse();
         const switchingView = !panelShell.hidden && !panelShell.inert && panelView !== view &&
             !reducedMenuMotion.matches;
         const previousSize = switchingView ? panelSize() : undefined;
@@ -720,6 +792,13 @@ export function startGame() {
         }
         panel.dataset.view = view;
         title.textContent = view === 'start' ? state === 'finished' ? 'Run complete' : 'Jetrix' : panelTitles[view];
+        const gameTab = view === 'start' || view === 'pause';
+        const tabs = document.getElementById('menu-tabs');
+        tabs.hidden = !gameTab && view !== 'settings' && view !== 'leaderboard';
+        for (const tab of Array.from(tabs.querySelectorAll<HTMLButtonElement>('button'))) {
+            tab.setAttribute('aria-current', tab.dataset.panel === (gameTab ? 'game' : view) ? 'page' : 'false');
+        }
+        document.getElementById('instructions').hidden = !gameTab;
         startView.hidden = view !== 'start';
         pauseView.hidden = view !== 'pause';
         settings.hidden = view !== 'settings';
@@ -743,22 +822,51 @@ export function startGame() {
         panelContent.scrollTop = 0;
 
         if (view === 'leaderboard') renderRecords();
-        if (view === 'upgrade') renderWorkshop();
+        if (view === 'upgrade') {
+            renderWorkshop();
+            if (!reducedMenuMotion.matches) {
+                const sprite = workshop.querySelector<HTMLElement>('.workshop-sprite');
+                const target = sprite.getBoundingClientRect();
+                const canvas = gameCanvas.getBoundingClientRect();
+                const x = canvas.left + (player.x + player.width / 2) * canvas.width / width;
+                const y = canvas.top + (player.y + player.height / 2) * canvas.height / height;
+                const dx = x - target.left - target.width / 2;
+                const dy = y - target.top - target.height / 2;
+                const scale = player.width * canvas.width / width / target.width;
+                sprite.getAnimations().forEach(animation => animation.cancel());
+                workshopZoom = sprite.animate([
+                    { transform: `translate(${dx}px, ${dy}px) scale(${scale})` },
+                    { transform: 'none' },
+                ], { duration: 640, easing: 'cubic-bezier(.22,.8,.22,1)' });
+            }
+        }
         if (view === 'pause') refreshWeaponControls();
         if (view === 'start') {
             const focus = !role ? nameInput : role === 'host' && !rematchRoom.disabled ? rematchRoom :
                 document.getElementById('leave-result-room');
             focus.focus();
         } else {
-            (coopDetails.hidden || coopName.disabled ? closeButton : coopName).focus();
+            (coopDetails.hidden || coopName.disabled ? panel : coopName).focus();
         }
         if (previousSize) animatePanelResize(previousSize);
     }
 
     function closePanel() {
-        if (state !== 'paused' && panelView === 'start') return;
+        if (closingWorkshop || (state !== 'paused' && panelView === 'start')) return;
         sounds.play('menu-back');
-        if (state === 'paused') play();
+        if (state === 'paused' && panelView === 'upgrade' && workshopZoom && !reducedMenuMotion.matches) {
+            closingWorkshop = true;
+            panelShell.inert = true;
+            lockMouse();
+            workshopZoom.reverse();
+            workshopZoom.onfinish = () => {
+                closingWorkshop = false;
+                panelShell.hidden = true;
+                panelShell.inert = false;
+                play();
+                if (document.hidden || !document.hasFocus()) pauseOnExit(true);
+            };
+        } else if (state === 'paused') play();
         else {
             if (panelView === 'coop-create' || panelView === 'coop-join') {
                 clearRoom(true);
@@ -776,9 +884,10 @@ export function startGame() {
         sounds.play('menu-open');
         resetFiring();
         state = 'quick';
+        releaseMouse();
         sendHostPause(true);
         gameCanvas.classList.remove('playing');
-        pauseButton.hidden = true;
+        pauseHint.hidden = true;
         waveNotice.hidden = true;
         showMenu(flightMenu);
         refreshWeaponControls();
@@ -816,11 +925,12 @@ export function startGame() {
         if (state !== 'playing' && state !== 'quick') return;
         if (inMatch && state === 'playing' && !(hostAway && role === 'host')) return;
         state = 'away';
+        releaseMouse();
         sendHostPause(true);
         hideMenu(flightMenu);
         hideMenu(panelShell);
         centerPanel();
-        pauseButton.hidden = true;
+        pauseHint.hidden = true;
         waveNotice.hidden = true;
         awayPause.hidden = false;
         gameCanvas.classList.remove('playing');
@@ -845,7 +955,8 @@ export function startGame() {
     function syncFullscreen() {
         const active = document.fullscreenElement === gameContainer;
         for (const button of fullscreenButtons) {
-            button.textContent = active ? 'Exit fullscreen' : 'Fullscreen';
+            button.title = active ? 'Exit fullscreen' : 'Fullscreen';
+            button.setAttribute('aria-label', button.title);
             button.setAttribute('aria-pressed', String(active));
         }
         resize();
@@ -862,7 +973,8 @@ export function startGame() {
     for (const button of Array.from(panel.querySelectorAll<HTMLButtonElement>('button[data-panel]'))) {
         button.addEventListener('click', () => {
             sounds.play('menu-select');
-            setPanelView(button.dataset.panel as PanelView);
+            setPanelView(button.dataset.panel === 'game' ? (state === 'paused' ? 'pause' : 'start') : button.dataset.panel as PanelView);
+            if (button.closest('#menu-tabs')) button.focus();
         }, { signal });
     }
     for (const button of weaponControls) {
@@ -881,7 +993,6 @@ export function startGame() {
         if (event.target === panelShell) closePanel();
     }, { signal });
     awayPause.addEventListener('click', play, { signal });
-    pauseButton.addEventListener('click', pauseFromControls, { signal });
 
     let lastHoverSound = -Infinity;
     for (const menu of [panel, flightMenu]) {
@@ -899,6 +1010,11 @@ export function startGame() {
 
     const controls = bindControls(gameCanvas, gameContainer, signal, {
         state: () => state,
+        currentWeapon: () => inMatch && role === 'guest' ? guestGun : player.gun,
+        toggleUpgrade: () => {
+            if (state === 'paused' && panelView === 'upgrade') closePanel();
+            else if (state === 'playing' && (!inMatch || role !== 'guest')) showPanel('paused', 'upgrade');
+        },
         canFire: () => !inMatch || (peerConnected && !reconnecting && !hostPaused),
         aim, openFlightMenu, releaseFlightMenu, pauseOnExit, play, toggleFullscreen,
         pauseFromControls, pauseQuickMenu: () => showPanel('paused'), closePanel, equip,
@@ -920,6 +1036,8 @@ export function startGame() {
     function disposeGame() {
         if (signal.aborted) return;
         lifetime.abort();
+        workshopZoom?.cancel();
+        releaseMouse();
         cancelAnimationFrame(frameId);
         viewportObserver.disconnect();
         coop.disconnect();

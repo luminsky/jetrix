@@ -3,7 +3,7 @@ import type { Player } from '../entities/player';
 import { shopIds, upgradeSpecs, ShopUpgrade } from '../systems/upgrades';
 
 export function bindWorkshop(flight: Flight, player: Player, signal: AbortSignal,
-    canBuy: () => boolean, purchased: () => void, focusClose: () => void) {
+    canBuy: () => boolean, purchased: () => void, focusPanel: () => void) {
     const { upgradeOffers } = flight;
     const shopBalance = document.getElementById('shop-balance');
     const shopRefresh = document.getElementById('shop-refresh');
@@ -54,7 +54,6 @@ export function bindWorkshop(flight: Flight, player: Player, signal: AbortSignal
         shopBalance.textContent = flight.balance + ' node';
         const offers = upgradeOffers.offers;
         shopRefresh.textContent = offers.length ? 'Refresh in ' + upgradeOffers.secondsLeft + 's of flight' : 'All permanent modules installed';
-        document.getElementById('upgrades').hidden = offers.length === 0;
         if (displayedOffers !== offers) {
             for (const column of offerColumns) column.textContent = '';
             offers.forEach((upgrade, index) => {
@@ -90,7 +89,17 @@ export function bindWorkshop(flight: Flight, player: Player, signal: AbortSignal
             }
             purchased();
             renderWorkshop();
-            if (button.disabled) focusClose();
+            if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                const ship = document.querySelector<HTMLElement>('.blueprint-ship');
+                ship.animate([
+                    { filter: 'brightness(1)' },
+                    { filter: 'brightness(1.8) drop-shadow(0 0 18px #72ffda)', offset: 0.3 },
+                    { filter: 'brightness(1)' },
+                ], { duration: 600 });
+                button.animate([{ backgroundColor: '#357c75' }, { backgroundColor: getComputedStyle(button).backgroundColor }],
+                    { duration: 650 });
+            }
+            if (button.disabled) focusPanel();
         }, { signal });
     }
 

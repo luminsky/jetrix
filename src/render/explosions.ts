@@ -1,3 +1,4 @@
+import { ships, ShipType } from '../config/enemies';
 import { retain } from '../game/retain';
 import { effectRandom } from './effect-random';
 import { ctx, glow, height, width } from '../render/canvas';
@@ -5,6 +6,7 @@ import { effects } from '../services/preferences';
 import { drawSprite } from './sprites';
 
 interface Spark {
+
     x: number;
     y: number;
     vx: number;
@@ -17,12 +19,20 @@ interface Spark {
 const maxSparks = 256;
 const fire = ['#641636', '#cc3624', '#ff7026', '#ffbd48', '#fff6b1'];
 
+
+interface Debris extends Spark {
+    ship?: ShipType;
+    section?: number;
+}
+
 export class Explosions {
+    private debris: Debris[] = [];
     private sparks: Spark[] = [];
     private bursts: { x: number; y: number; size: number; life: number }[] = [];
     private flash = 0;
 
     clear() {
+        this.debris = [];
         this.sparks = [];
         this.bursts = [];
         this.flash = 0;
@@ -47,9 +57,35 @@ export class Explosions {
         }
     }
 
+    shedArmor(x: number, y: number, count: number, ship?: ShipType) {
+        if (!effects.explosions) return;
+        const excess = this.debris.length + count - 96;
+        if (excess > 0) this.debris.splice(0, excess);
+        for (let i = 0; i < count; i++) {
+            const angle = (i + effectRandom()) * Math.PI * 2 / count;
+            const speed = 2 + effectRandom() * 3;
+            const duration = 60 + Math.floor(effectRandom() * 61);
+            const plate = ship && i < 3;
+            this.debris.push({
+                x: plate ? x + (i - 1) * ships[ship].width / 3 : x, y,
+                vx: plate ? (i - 1) * 3 : Math.cos(angle) * speed,
+                vy: plate ? (i === 1 ? -2.4 : 1.7) : Math.sin(angle) * speed,
+                size: 8 + Math.floor(effectRandom() * 9), duration, life: duration,
+                ship: plate ? ship : undefined, section: plate ? i : undefined,
+            });
+        }
+    }
+
     update() {
         this.flash *= 0.73;
         retain(this.bursts, burst => --burst.life > 0);
+        retain(this.debris, part => {
+            part.x += part.vx;
+            part.y += part.vy;
+            part.vx *= 0.982;
+            part.vy *= 0.982;
+            return --part.life > 0;
+        });
         let alive = 0;
         for (const spark of this.sparks) {
             spark.x += spark.vx;
@@ -68,10 +104,11 @@ export class Explosions {
     }
 
     snapshot() {
-        return { sparks: this.sparks.slice(-90), bursts: this.bursts, flash: this.flash };
+        return { debris: this.debris, sparks: this.sparks.slice(-90), bursts: this.bursts, flash: this.flash };
     }
 
     applySnapshot(snapshot: ReturnType<Explosions['snapshot']>) {
+        this.debris = snapshot.debris ?? [];
         this.sparks = snapshot.sparks;
         this.bursts = snapshot.bursts;
         this.flash = snapshot.flash;
@@ -100,6 +137,36 @@ export class Explosions {
             ctx.globalAlpha = Math.min(1, energy * 3);
             const size = Math.max(2, Math.round(spark.size * (0.4 + energy * 0.6)));
             ctx.fillRect(Math.round(spark.x / 2) * 2, Math.round(spark.y / 2) * 2, size, size);
+        }
+        for (const part of this.debris) {
+            const age = part.duration - part.life;
+            ctx.save();
+            ctx.globalAlpha = Math.min(1, part.life / 18);
+            ctx.translate(Math.round(part.x), Math.round(part.y));
+            ctx.rotate(age * (part.section === 1 ? -0.025 : 0.035));
+            if (part.ship) {
+                const { width, height } = ships[part.ship];
+                const slice = width / 3;
+                ctx.beginPath();
+                ctx.rect(-slice / 2, -height / 2, slice, height);
+                ctx.clip();
+                ctx.filter = age < 12 ? 'brightness(1.15)' : 'grayscale(.8) brightness(.48)';
+                drawSprite(ctx, part.ship, -(part.section + 0.5) * slice, -height / 2, width, height);
+            } else {
+                const size = part.size;
+                ctx.fillStyle = '#202634';
+                ctx.beginPath();
+                ctx.moveTo(-size / 2, -4);
+                ctx.lineTo(size / 2, -2);
+                ctx.lineTo(size / 4, 5);
+                ctx.lineTo(-size / 2, 3);
+                ctx.closePath();
+                ctx.fill();
+                ctx.lineWidth = 1;
+                ctx.strokeStyle = age < 24 ? '#bd723a' : '#586779';
+                ctx.stroke();
+            }
+            ctx.restore();
         }
         ctx.restore();
     }
